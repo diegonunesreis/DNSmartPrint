@@ -1,0 +1,45 @@
+import Foundation
+import PDFKit
+import CoreGraphics
+
+public struct PDFLayoutService: Sendable {
+    public init() {}
+    enum LayoutError: Error { case unreadablePDF, cannotCreateOutput }
+
+    public func render(sourceURL: URL, outputURL: URL, paperWidthMM: Double, paperHeightMM: Double, scalePercent: Double, rotation: Int = 0, offsetXMM: Double = 0, offsetYMM: Double = 0, centered: Bool = true, layoutMode: PrintScaleMode = .fit, pageIndices: [Int]? = nil) throws {
+        guard let document = PDFDocument(url: sourceURL), document.pageCount > 0 else { throw LayoutError.unreadablePDF }
+        let pageRect = CGRect(x: 0, y: 0, width: paperWidthMM * 72 / 25.4, height: paperHeightMM * 72 / 25.4)
+        guard let consumer = CGDataConsumer(url: outputURL as CFURL) else { throw LayoutError.cannotCreateOutput }
+        var defaultMediaBox = pageRect
+        guard let context = withUnsafePointer(to: &defaultMediaBox, { CGContext(consumer: consumer, mediaBox: $0, nil) }) else { throw LayoutError.cannotCreateOutput }
+        defer { context.closePDF() }
+        let angle = CGFloat(((rotation % 360) + 360) % 360) * .pi / 180
+        let indices = pageIndices ?? Array(0..<document.pageCount)
+        for index in indices where index >= 0 && index < document.pageCount {
+            guard let page = document.page(at: index) else { continue }
+            context.beginPDFPage(nil)
+            context.saveGState()
+            let source = page.bounds(for: .cropBox)
+            let quarterTurn = rotation % 180 != 0
+            let rotatedWidth = quarterTurn ? source.height : source.width
+            let rotatedHeight = quarterTurn ? source.width : source.height
+            let baseScale: CGFloat
+            switch layoutMode {
+            case .fill: baseScale = max(pageRect.width / rotatedWidth, pageRect.height / rotatedHeight)
+            case .fit: baseScale = min(pageRect.width / rotatedWidth, pageRect.height / rotatedHeight)
+            case .original: baseScale = 1
+            }
+            let fit = baseScale * max(0.01, scalePercent / 100)
+            let renderedWidth = rotatedWidth * fit, renderedHeight = rotatedHeight * fit
+            let originX = centered ? (pageRect.width - renderedWidth) / 2 : 0
+            let originY = centered ? (pageRect.height - renderedHeight) / 2 : 0
+            context.translateBy(x: originX + offsetXMM * 72 / 25.4 + renderedWidth / 2, y: originY + offsetYMM * 72 / 25.4 + renderedHeight / 2)
+            context.rotate(by: angle)
+            context.scaleBy(x: fit, y: fit)
+            context.translateBy(x: -source.midX, y: -source.midY)
+            page.draw(with: .cropBox, to: context)
+            context.restoreGState()
+            context.endPDFPage()
+        }
+    }
+}

@@ -1,0 +1,101 @@
+// !$*UTF8*$!
+
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A00000000000000000000001 /* DNSmartPrintApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000001 /* DNSmartPrintApp.swift */; };
+		A00000000000000000000002 /* Printer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000002 /* Printer.swift */; };
+		A00000000000000000000003 /* PrintProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000003 /* PrintProfile.swift */; };
+		A00000000000000000000004 /* PrintJob.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000004 /* PrintJob.swift */; };
+		A00000000000000000000005 /* CUPSService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000005 /* CUPSService.swift */; };
+		A00000000000000000000006 /* PDFLayoutService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000006 /* PDFLayoutService.swift */; };
+		A00000000000000000000007 /* PrintHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000007 /* PrintHistoryStore.swift */; };
+		A00000000000000000000008 /* ProcessRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000008 /* ProcessRunner.swift */; };
+		A00000000000000000000009 /* ProfileStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000009 /* ProfileStore.swift */; };
+		A0000000000000000000000A /* MainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000A /* MainView.swift */; };
+		A0000000000000000000000D /* ZPLRenderingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000F /* ZPLRenderingService.swift */; };
+		A0000000000000000000000E /* libzpl.dylib in Resources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000010 /* libzpl.dylib */; };
+		A0000000000000000000000B /* CUPSTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000B /* CUPSTests.swift */; };
+		A0000000000000000000000C /* PDFLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000C /* PDFLayoutTests.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		C00000000000000000000001 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = D00000000000000000000001 /* Project object */; proxyType = 1; remoteGlobalIDString = E00000000000000000000001; remoteInfo = DNSmartPrint; };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		B00000000000000000000001 /* DNSmartPrintApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DNSmartPrintApp.swift; sourceTree = "<group>"; };
+		B00000000000000000000002 /* Printer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Printer.swift; sourceTree = "<group>"; };
+		B00000000000000000000003 /* PrintProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrintProfile.swift; sourceTree = "<group>"; };
+		B00000000000000000000004 /* PrintJob.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrintJob.swift; sourceTree = "<group>"; };
+		B00000000000000000000005 /* CUPSService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CUPSService.swift; sourceTree = "<group>"; };
+		B00000000000000000000006 /* PDFLayoutService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFLayoutService.swift; sourceTree = "<group>"; };
+		B00000000000000000000007 /* PrintHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrintHistoryStore.swift; sourceTree = "<group>"; };
+		B00000000000000000000008 /* ProcessRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessRunner.swift; sourceTree = "<group>"; };
+		B00000000000000000000009 /* ProfileStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileStore.swift; sourceTree = "<group>"; };
+		B0000000000000000000000A /* MainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainView.swift; sourceTree = "<group>"; };
+		B0000000000000000000000B /* CUPSTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CUPSTests.swift; sourceTree = "<group>"; };
+		B0000000000000000000000C /* PDFLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFLayoutTests.swift; sourceTree = "<group>"; };
+		B0000000000000000000000F /* ZPLRenderingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZPLRenderingService.swift; sourceTree = "<group>"; };
+		B00000000000000000000010 /* libzpl.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; path = DNSmartPrint/Resources/libzpl.dylib; sourceTree = "<group>"; };
+		B0000000000000000000000D /* DNSmartPrint.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DNSmartPrint.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B0000000000000000000000E /* DNSmartPrintTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DNSmartPrintTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXResourcesBuildPhase section */
+		300000000000000000000003 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A0000000000000000000000E /* libzpl.dylib in Resources */, ); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXGroup section */
+		100000000000000000000001 = {isa = PBXGroup; children = (100000000000000000000002 /* DNSmartPrint */, 100000000000000000000003 /* Tests */, 100000000000000000000004 /* Products */, B00000000000000000000010 /* libzpl.dylib */, ); sourceTree = "<group>"; };
+		100000000000000000000002 /* DNSmartPrint */ = {isa = PBXGroup; path = DNSmartPrint; sourceTree = "<group>"; children = (100000000000000000000010 /* App */, 100000000000000000000011 /* Models */, 100000000000000000000012 /* Services */, 100000000000000000000013 /* Views */, ); };
+		100000000000000000000003 /* Tests */ = {isa = PBXGroup; path = Tests/DNSmartPrintTests; sourceTree = SOURCE_ROOT; children = (B0000000000000000000000B, B0000000000000000000000C, ); };
+		100000000000000000000010 /* App */ = {isa = PBXGroup; path = App; sourceTree = "<group>"; children = (B00000000000000000000001, ); };
+		100000000000000000000011 /* Models */ = {isa = PBXGroup; path = Models; sourceTree = "<group>"; children = (B00000000000000000000002, B00000000000000000000003, B00000000000000000000004, ); };
+		100000000000000000000012 /* Services */ = {isa = PBXGroup; path = Services; sourceTree = "<group>"; children = (B00000000000000000000005, B00000000000000000000006, B00000000000000000000007, B00000000000000000000008, B00000000000000000000009, B0000000000000000000000F, ); };
+		100000000000000000000013 /* Views */ = {isa = PBXGroup; path = Views; sourceTree = "<group>"; children = (B0000000000000000000000A, ); };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		E00000000000000000000001 /* DNSmartPrint */ = {isa = PBXNativeTarget; buildConfigurationList = 200000000000000000000001; buildPhases = (300000000000000000000001 /* Sources */, F00000000000000000000001 /* Frameworks */, 300000000000000000000003 /* Resources */, ); buildRules = (); dependencies = (); name = DNSmartPrint; productName = DNSmartPrint; productReference = B0000000000000000000000D /* DNSmartPrint.app */; productType = "com.apple.product-type.application"; };
+		E00000000000000000000002 /* DNSmartPrintTests */ = {isa = PBXNativeTarget; buildConfigurationList = 200000000000000000000002; buildPhases = (300000000000000000000002 /* Sources */, F00000000000000000000002 /* Frameworks */, ); buildRules = (); dependencies = (400000000000000000000001, ); name = DNSmartPrintTests; productName = DNSmartPrintTests; productReference = B0000000000000000000000E /* DNSmartPrintTests.xctest */; productType = "com.apple.product-type.bundle.unit-test"; };
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		D00000000000000000000001 /* Project object */ = {isa = PBXProject; attributes = {LastUpgradeCheck = 2730; TargetAttributes = {E00000000000000000000001 = {CreatedOnToolsVersion = 27.3; }; E00000000000000000000002 = {CreatedOnToolsVersion = 27.3; TestTargetID = E00000000000000000000001; }; }; }; buildConfigurationList = 200000000000000000000003; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; mainGroup = 100000000000000000000001; productRefGroup = 100000000000000000000004 /* Products */; projectDirPath = ""; projectRoot = ""; targets = (E00000000000000000000001, E00000000000000000000002, ); };
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		300000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000004, A00000000000000000000005, A00000000000000000000006, A00000000000000000000007, A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A, A0000000000000000000000D, ); runOnlyForDeploymentPostprocessing = 0; };
+		300000000000000000000002 /* Test Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000002, A00000000000000000000003, A00000000000000000000004, A00000000000000000000005, A00000000000000000000006, A00000000000000000000007, A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A, A0000000000000000000000B, A0000000000000000000000C, ); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		400000000000000000000001 = {isa = PBXTargetDependency; target = E00000000000000000000001 /* DNSmartPrint */; targetProxy = C00000000000000000000001; };
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		500000000000000000000001 /* Debug App */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_IDENTITY = "-"; CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_NSPrincipalClass = NSApplication; INFOPLIST_KEY_CFBundleDisplayName = "DN Smart Print"; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.business"; MACOSX_DEPLOYMENT_TARGET = 13.0; PRODUCT_BUNDLE_IDENTIFIER = com.dnsmarthome.DNSmartPrint; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = macosx; SWIFT_VERSION = 6.0; }; name = Debug; };
+		500000000000000000000002 /* Release App */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_IDENTITY = "-"; CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_NSPrincipalClass = NSApplication; INFOPLIST_KEY_CFBundleDisplayName = "DN Smart Print"; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.business"; MACOSX_DEPLOYMENT_TARGET = 13.0; PRODUCT_BUNDLE_IDENTIFIER = com.dnsmarthome.DNSmartPrint; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = macosx; SWIFT_VERSION = 6.0; }; name = Release; };
+		500000000000000000000003 /* Debug Tests */ = {isa = XCBuildConfiguration; buildSettings = {BUNDLE_LOADER = "$(TEST_HOST)"; CODE_SIGN_IDENTITY = "-"; CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = YES; MACOSX_DEPLOYMENT_TARGET = 13.0; PRODUCT_BUNDLE_IDENTIFIER = com.dnsmarthome.DNSmartPrintTests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = macosx; SWIFT_VERSION = 6.0; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DNSmartPrint.app/Contents/MacOS/DNSmartPrint"; }; name = Debug; };
+		500000000000000000000004 /* Release Tests */ = {isa = XCBuildConfiguration; buildSettings = {BUNDLE_LOADER = "$(TEST_HOST)"; CODE_SIGN_IDENTITY = "-"; CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = YES; MACOSX_DEPLOYMENT_TARGET = 13.0; PRODUCT_BUNDLE_IDENTIFIER = com.dnsmarthome.DNSmartPrintTests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = macosx; SWIFT_VERSION = 6.0; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DNSmartPrint.app/Contents/MacOS/DNSmartPrint"; }; name = Release; };
+		500000000000000000000005 /* Project Debug */ = {isa = XCBuildConfiguration; buildSettings = {MACOSX_DEPLOYMENT_TARGET = 13.0; SDKROOT = macosx; SWIFT_VERSION = 6.0; }; name = Debug; };
+		500000000000000000000006 /* Project Release */ = {isa = XCBuildConfiguration; buildSettings = {MACOSX_DEPLOYMENT_TARGET = 13.0; SDKROOT = macosx; SWIFT_VERSION = 6.0; }; name = Release; };
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		200000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (500000000000000000000001, 500000000000000000000002, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		200000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (500000000000000000000003, 500000000000000000000004, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		200000000000000000000003 = {isa = XCConfigurationList; buildConfigurations = (500000000000000000000005, 500000000000000000000006, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+
+	};
+	rootObject = D00000000000000000000001 /* Project object */;
+}

@@ -1,0 +1,9 @@
+# Impressão e parâmetros
+
+O app usa `/usr/bin/lpstat`, `/usr/bin/lpoptions` e `/usr/bin/lp`, invocados com argumentos separados por `Foundation.Process`. Cada trabalho recebe explicitamente suas opções, sem alterar os padrões globais do CUPS. O caminho de referência validado pelo proprietário usou `media=Custom.80x25mm`, `fit-to-page`, `OP_PrintSpeed=8`, `OP_PrintDensity=6`, `OP_LabelGAP=2`, `OP_Rotate=0` e offsets zero.
+
+Opções `OP_*` são proprietárias do driver. O app exibe escolhas descobertas em `lpoptions -l` e persiste os valores de perfil; não presume unidade nem semântica. Transformações de conteúdo são aplicadas no PDF com PDFKit/Core Graphics antes de enviar. Os offsets de layout do app são distintos dos offsets do driver.
+
+A impressão de teste gera um PDF de uma página (a primeira página do documento) e uma cópia. A impressão normal processa todas as páginas. Os PDFs fonte não são copiados pelo histórico: ele registra o caminho original, as opções efetivamente enviadas e os dados do trabalho CUPS; a reimpressão requer que o original continue no mesmo local.
+
+Arquivos ZPL e arquivos `.txt` que começam com comandos ZPL são convertidos localmente para PDF pelo renderizador Go-ZPL incluído no app. O conteúdo não é enviado pela internet. A conversão respeita `^PW` e `^LL`; quando o arquivo não declara essas dimensões, usa as dimensões do perfil selecionado. A resolução é obtida da opção `Resolution` do perfil, com 203 dpi como padrão. O tamanho resultante também é usado no preview, no CUPS e na reimpressão. Arquivos com várias etiquetas viram páginas separadas do PDF. Perfis diferentes permitem preparar, por exemplo, mídia 40 × 25 mm para uma coluna, 80 × 25 mm para duas colunas e 100 × 150 mm para etiquetas de volume. O arquivo `THIRD_PARTY_NOTICES.md` contém a licença MIT do componente.
