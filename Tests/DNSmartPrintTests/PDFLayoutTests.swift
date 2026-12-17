@@ -1,6 +1,4 @@
-#if SWIFT_PACKAGE
 @testable import DNSmartPrint
-#endif
 import XCTest
 import PDFKit
 import CoreGraphics

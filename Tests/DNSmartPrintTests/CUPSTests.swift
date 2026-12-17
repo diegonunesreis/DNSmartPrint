@@ -1,6 +1,4 @@
-#if SWIFT_PACKAGE
 @testable import DNSmartPrint
-#endif
 import XCTest
 final class CUPSTests: XCTestCase {
     func testPrinterParsingAndDefault() {
@@ -55,5 +53,49 @@ final class CUPSTests: XCTestCase {
             copies: 0
         )
         XCTAssertEqual(args, ["-d", "printer", "-n", "1", "/tmp/test.pdf"])
+    }
+
+    func testProfileMigratesLegacyRollWidthToLabelWidthAndColumns() throws {
+        let legacy = Data(#"{"name":"Mercado Livre Full","paperWidthMM":80,"paperHeightMM":25}"#.utf8)
+        let profile = try JSONDecoder().decode(PrintProfile.self, from: legacy)
+        XCTAssertEqual(profile.labelWidthMM, 40)
+        XCTAssertEqual(profile.paperHeightMM, 25)
+        XCTAssertEqual(profile.columns, 2)
+        XCTAssertEqual(profile.paperWidthMM, 80)
+    }
+
+    func testProfileCalculatesRollWidthFromLabelSizeColumnsAndSpacing() {
+        let profile = PrintProfile(name: "Duas colunas", labelWidthMM: 40, paperHeightMM: 25, columns: 2, columnGapMM: 2)
+        XCTAssertEqual(profile.paperWidthMM, 82)
+    }
+
+    func testZPLSingleLabelCanBeRepeatedAcrossSelectedColumns() {
+        let single = Data("^XA^FO22,115^A0N,18,18^FB300,2,0,L^FDProduto^FS^XZ".utf8)
+        XCTAssertTrue(ZPLRenderingService.shouldRepeatSingleLabel(in: single, labelWidthMM: 40, columns: 2, columnGapMM: 0, dpmm: 8))
+        XCTAssertEqual(ZPLRenderingService.columnsOnSheet(in: single, labelWidthMM: 40, columns: 2, columnGapMM: 0, dpmm: 8), 2)
+        XCTAssertFalse(ZPLRenderingService.shouldRepeatSingleLabel(in: single, labelWidthMM: 40, columns: 1, columnGapMM: 0, dpmm: 8))
+    }
+
+    func testZPLAlreadyContainingTwoColumnsIsNotRepeatedAgain() {
+        let double = Data("^XA^FO16,115^FB300,2,2,L^FDProduto^FS^FO346,115^FB300,2,2,L^FDProduto^FS^XZ".utf8)
+        XCTAssertFalse(ZPLRenderingService.shouldRepeatSingleLabel(in: double, labelWidthMM: 40, columns: 2, columnGapMM: 0, dpmm: 8))
+        XCTAssertEqual(ZPLRenderingService.columnsOnSheet(in: double, labelWidthMM: 40, columns: 2, columnGapMM: 0, dpmm: 8), 2)
+    }
+
+    func testZPLDetectsNearIdenticalOverprintedText() {
+        let zpl = Data("^XA^FT110,98^A0N,22,22^FH^FDGEVD47042^FS^FT109,98^A0N,22,22^FH^FDGEVD47042^FS^XZ".utf8)
+        let summary = ZPLRenderingService.textOverprintSummary(in: zpl)
+        XCTAssertEqual(summary.duplicateCount, 1)
+        XCTAssertEqual(summary.examples, ["GEVD47042"])
+    }
+
+    func testZPLRemovingOverprintKeepsOriginalAndOtherText() {
+        let zpl = Data("^XA^FT110,98^A0N,22,22^FH^FDGEVD47042^FS^FT109,98^A0N,22,22^FH^FDGEVD47042^FS^FO22,115^A0N,18,18^FDProduto^FS^XZ".utf8)
+        let result = ZPLRenderingService.removingTextOverprints(from: zpl)
+        let renderedSource = String(decoding: result, as: UTF8.self)
+
+        XCTAssertEqual(renderedSource.components(separatedBy: "GEVD47042").count - 1, 1)
+        XCTAssertTrue(renderedSource.contains("Produto"))
+        XCTAssertEqual(String(decoding: zpl, as: UTF8.self).components(separatedBy: "GEVD47042").count - 1, 2)
     }
 }

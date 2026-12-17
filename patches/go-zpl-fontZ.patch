@@ -1,0 +1,44 @@
+--- a/render/font.go
++++ b/render/font.go
+@@ -10,6 +10,7 @@
+ 
+ 	"golang.org/x/image/font"
+ 	"golang.org/x/image/font/opentype"
++	"golang.org/x/image/font/gofont/goregular"
+ 	"golang.org/x/image/math/fixed"
+ 
+ 	imgdraw "golang.org/x/image/draw"
+@@ -36,6 +37,7 @@
+ // concurrent use, so every render shares one fontSet.
+ type fontSet struct {
+ 	font0   *opentype.Font // CG Triumvirate Bold Condensed approximation (scanned from Zebra)
++	fontZ   *opentype.Font // Optional lighter sans-serif face for app-controlled ZPL text
+ 	fontA   *opentype.Font // DejaVu Sans Mono (clean monospace with slashed zeros)
+ 	fontD   *opentype.Font // Letter Gothic Bold (typewriter-style for ^Ab, ^Ac, ^Ad)
+ 	fontE   *opentype.Font // OCR-B
+@@ -153,6 +155,9 @@
+ 		return nil, err
+ 	}
+ 
++	fZ, err := opentype.Parse(goregular.TTF)
++	if err != nil { return nil, err }
++
+ 	fA, err := opentype.Parse(dejaVuSansMonoData)
+ 	if err != nil {
+ 		return nil, err
+@@ -173,12 +178,14 @@
+ 		return nil, err
+ 	}
+ 
+-	return &fontSet{font0: f0, fontA: fA, fontD: fD, fontE: fE, fontCJK: fCJK}, nil
++	return &fontSet{font0: f0, fontA: fA, fontD: fD, fontE: fE, fontCJK: fCJK, fontZ: fZ}, nil
+ }
+ 
+ // getFont returns the opentype.Font for the given ZPL font identifier.
+ func (fm *fontManager) getFont(f zpl.Font) *opentype.Font {
+ 	switch f {
++	case zpl.Font('Z'):
++		return fm.fontZ
+ 	case zpl.FontA:
+ 		return fm.fontA
+ 	case zpl.FontB:

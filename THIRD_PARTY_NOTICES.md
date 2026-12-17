@@ -23,3 +23,21 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Local renderer modification
+
+The bundled renderer adds the internal ZPL font identifier `Z` for the
+application's optional lighter text style. It uses the Go Regular font from
+`golang.org/x/image/font/gofont/goregular` (Go Authors, copyright 2016).
+The source patch against go-zpl v0.2.1 is in `patches/go-zpl-fontZ.patch`.
+
+Go Regular is distributed under the BSD 3-Clause License. Copyright 2009 The
+Go Authors. Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the source copyright notice, license
+conditions and disclaimer are retained, and the binary copyright notice,
+license conditions and disclaimer are reproduced in the documentation and/or
+other materials provided with the distribution. Neither the name of Google
+LLC nor the names of its contributors may be used to endorse or promote
+products derived from this software without specific prior written permission.
+The software is provided "AS IS", without express or implied warranties or
+liability for any damages arising from its use.

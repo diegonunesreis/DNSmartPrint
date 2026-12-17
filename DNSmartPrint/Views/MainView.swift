@@ -7,6 +7,7 @@ struct MainView: View {
     @State private var printers: [Printer] = []
     @State private var selectedPrinter = "_LABEL_9X20"
     @State private var profiles = ProfileStore.standard.load()
+    @State private var savedProfiles = ProfileStore.standard.load()
     @State private var selectedProfileID: UUID?
     @State private var pdfURL: URL?
     @State private var documentDisplayName = ""
@@ -14,6 +15,13 @@ struct MainView: View {
     @State private var zplPaperWidthMM: Double?
     @State private var zplPaperHeightMM: Double?
     @State private var zplPaperSizeSource = ""
+    @State private var zplSourceURL: URL?
+    @State private var zplTextStyle: ZPLRenderingService.TextStyle = .original
+    @State private var zplColumnsOnSheet = 1
+    @State private var zplOverprintChoice: Bool?
+    @State private var pendingOverprintURL: URL?
+    @State private var textOverprintWarning: ZPLRenderingService.TextOverprintSummary?
+    @State private var documentLoadToken = UUID()
     @State private var previewURL: URL?
     @State private var previewToken = UUID()
     @State private var candidatePDFs: [URL] = []
@@ -27,6 +35,7 @@ struct MainView: View {
     @State private var searchText = ""
     @State private var selectedHistoryJob: PrintJob?
     @State private var profilePendingDeletion: PrintProfile?
+    @State private var isShowingDiscardConfirmation = false
     @State private var isShowingPreferences = false
     @State private var isShowingGrid = true
     @State private var zoom = 100.0
@@ -41,9 +50,9 @@ struct MainView: View {
         Binding(get: { profiles.first(where: { $0.id == selectedProfileID }) ?? profiles.first ?? PrintProfile(name: "Mercado Livre Full") }, set: { updated in
             guard let i = profiles.firstIndex(where: { $0.id == updated.id }) else { return }
             profiles[i] = updated
-            try? ProfileStore.standard.save(profiles)
         })
     }
+    private var hasUnsavedProfileChanges: Bool { profiles != savedProfiles }
     private var pdfDocument: PDFDocument? { (previewURL ?? pdfURL).flatMap(PDFDocument.init(url:)) }
     private var filteredHistory: [PrintJob] { searchText.isEmpty ? history : history.filter { $0.documentName.localizedCaseInsensitiveContains(searchText) } }
     private var effectivePaperWidthMM: Double { zplPaperWidthMM ?? profile.wrappedValue.paperWidthMM }
@@ -55,13 +64,21 @@ struct MainView: View {
     private var palette: PrintPalette { PrintPalette(isDark: theme != "light") }
     private var isDarkTheme: Bool { theme != "light" }
     private var selectedPrinterName: String { printers.first(where: { $0.id == selectedPrinter })?.displayName ?? selectedPrinter }
-    private var columnCount: Int {
-        let width = effectivePaperWidthMM
-        let height = effectivePaperHeightMM
-        return height <= 40 && width >= 70 && width <= 100 ? 2 : 1
-    }
+    private var columnCount: Int { zplPaperWidthMM == nil ? max(1, profile.wrappedValue.columns) : max(1, zplColumnsOnSheet) }
     private var documentPageCount: Int { max(1, pdfDocument?.pageCount ?? 1) }
     private var estimatedLabelCount: Int { copies * documentPageCount * columnCount }
+    private var zplLayoutSignature: String {
+        let settings = profile.wrappedValue
+        let resolution = settings.driverOptions["Resolution"] ?? ""
+        return "\(settings.labelWidthMM)|\(settings.paperHeightMM)|\(settings.columns)|\(settings.columnGapMM)|\(resolution)"
+    }
+    private var textOverprintAlertMessage: String {
+        guard let warning = textOverprintWarning else {
+            return "O arquivo contém textos repetidos em posições quase iguais."
+        }
+        let examples = warning.examples.isEmpty ? "" : " Exemplo: “" + warning.examples.joined(separator: "”, “") + "”."
+        return "Encontramos \(warning.duplicateCount) comando(s) de texto repetido(s) em posições quase iguais. Isso pode deixar as letras mais grossas ou borradas. Deseja removê-los nesta impressão?\(examples)"
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -87,11 +104,21 @@ struct MainView: View {
         .task { selectedProfileID = selectedProfileID ?? profiles.first?.id; discoverPrinters() }
         .onChange(of: theme) { _ in updatePreview() }
         .onChange(of: profile.wrappedValue) { _ in updatePreview() }
+        .onChange(of: zplLayoutSignature) { _ in if let zplSourceURL { loadDocument(zplSourceURL, overprintChoice: zplOverprintChoice) } }
+        .onChange(of: zplTextStyle) { _ in if let zplSourceURL { loadDocument(zplSourceURL, overprintChoice: zplOverprintChoice) } }
         .frame(minWidth: 1120, minHeight: 720)
         .confirmationDialog("Excluir perfil?", isPresented: Binding(get: { profilePendingDeletion != nil }, set: { if !$0 { profilePendingDeletion = nil } }), titleVisibility: .visible) {
             Button("Excluir \(profilePendingDeletion?.name ?? "perfil")", role: .destructive) { if let item = profilePendingDeletion { deleteProfile(item) }; profilePendingDeletion = nil }
             Button("Cancelar", role: .cancel) { profilePendingDeletion = nil }
         } message: { Text("Esta ação remove apenas o perfil e suas configurações salvas.") }
+        .confirmationDialog("Descartar alterações não salvas?", isPresented: $isShowingDiscardConfirmation, titleVisibility: .visible) {
+            Button("Descartar alterações", role: .destructive) { discardProfileChanges() }
+            Button("Continuar editando", role: .cancel) { }
+        } message: { Text("Todos os perfis voltarão à última versão salva.") }
+        .alert("Sobreposição de texto detectada", isPresented: Binding(get: { textOverprintWarning != nil }, set: { if !$0, pendingOverprintURL != nil { resolveTextOverprint(remove: false) } })) {
+            Button("Remover sobreposições", action: { resolveTextOverprint(remove: true) })
+            Button("Manter como está", role: .cancel, action: { resolveTextOverprint(remove: false) })
+        } message: { Text(textOverprintAlertMessage) }
         .sheet(isPresented: $isShowingPDFChooser) {
             NavigationStack {
                 List(candidatePDFs, id: \.self) { url in
@@ -281,7 +308,7 @@ struct MainView: View {
                             Image(systemName: "slider.horizontal.3").font(.system(size: 15)).foregroundStyle(selected ? palette.accent : palette.muted).frame(width: 18)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(item.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                                Text("\(Int(item.paperWidthMM)) × \(Int(item.paperHeightMM)) mm · \(inferredColumns(for: item)) \(inferredColumns(for: item) == 1 ? "coluna" : "colunas")")
+                                Text("\(Int(item.labelWidthMM)) × \(Int(item.paperHeightMM)) mm · \(item.columns) \(item.columns == 1 ? "coluna" : "colunas")")
                                     .font(.system(size: 10.5)).foregroundStyle(palette.muted).lineLimit(1)
                             }
                             Spacer(minLength: 0)
@@ -303,10 +330,6 @@ struct MainView: View {
             }
         }
         .onHover { hoveredProfileID = $0 ? item.id : (hoveredProfileID == item.id ? nil : hoveredProfileID) }
-    }
-
-    private func inferredColumns(for item: PrintProfile) -> Int {
-        item.paperHeightMM <= 40 && item.paperWidthMM >= 70 && item.paperWidthMM <= 100 ? 2 : 1
     }
 
     private var sidebarDivider: some View {
@@ -534,8 +557,19 @@ struct MainView: View {
         VStack(spacing: 0) {
             HStack {
                 Text("Configurações").font(.system(size: 14, weight: .semibold))
-                Spacer()
-                iconButton("arrow.clockwise", help: "Restaurar configurações") { profile.wrappedValue = PrintProfile(name: profile.wrappedValue.name) }
+                Spacer(minLength: 4)
+                if hasUnsavedProfileChanges {
+                    iconButton("arrow.uturn.backward", help: "Descartar alterações não salvas") {
+                        isShowingDiscardConfirmation = true
+                    }
+                }
+                iconButton("arrow.clockwise", help: "Restaurar os padrões originais desta predefinição") { restoreProfileDefaults() }
+                surfaceButton(primary: hasUnsavedProfileChanges, action: saveProfiles) {
+                    Label("Salvar", systemImage: "square.and.arrow.down")
+                }
+                .disabled(!hasUnsavedProfileChanges)
+                .opacity(hasUnsavedProfileChanges ? 1 : 0.48)
+                .help(hasUnsavedProfileChanges ? "Salvar alterações dos perfis" : "Nenhuma alteração para salvar")
             }
             .padding(.horizontal, 16).padding(.vertical, 14)
             .overlay(alignment: .bottom) { palette.line.frame(height: 1) }
@@ -561,14 +595,36 @@ struct MainView: View {
         VStack(alignment: .leading, spacing: 9) {
             inspectorSectionTitle("Papel")
             HStack(spacing: 8) {
-                dimensionField("Largura", value: profile.paperWidthMM)
+                dimensionField("Largura da etiqueta", value: profile.labelWidthMM)
                 dimensionField("Altura", value: profile.paperHeightMM)
             }
-            Text("\(columnCount) \(columnCount == 1 ? "coluna" : "colunas") · \(Int(profile.wrappedValue.paperWidthMM / Double(columnCount))) × \(Int(profile.wrappedValue.paperHeightMM)) mm por etiqueta")
+            VStack(alignment: .leading, spacing: 4) {
+                Stepper(value: profile.columns, in: 1...4) {
+                    Text("Colunas: \(profile.wrappedValue.columns)").font(.system(size: 11)).foregroundStyle(palette.muted)
+                }
+                .controlSize(.small)
+                Stepper(value: profile.columnGapMM, in: 0...20, step: 0.5) {
+                    Text("Espaço: \(formatted(profile.wrappedValue.columnGapMM)) mm").font(.system(size: 11)).foregroundStyle(palette.muted)
+                }
+                .controlSize(.small)
+            }
+            Text("Rolo: \(Int(profile.wrappedValue.paperWidthMM)) × \(Int(profile.wrappedValue.paperHeightMM)) mm · etiqueta: \(Int(profile.wrappedValue.labelWidthMM)) × \(Int(profile.wrappedValue.paperHeightMM)) mm")
                 .font(.system(size: 11)).foregroundStyle(palette.muted).lineLimit(2)
             if let zplPaperWidthMM, let zplPaperHeightMM {
                 Label("Documento: \(Int(zplPaperWidthMM)) × \(Int(zplPaperHeightMM)) mm", systemImage: "info.circle")
                     .font(.system(size: 10.5)).foregroundStyle(palette.muted).lineLimit(2)
+            }
+            if zplSourceURL != nil {
+                Picker("Fonte dos textos curtos", selection: $zplTextStyle) {
+                    ForEach(ZPLRenderingService.TextStyle.allCases, id: \.self) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .pickerStyle(.menu)
+                .font(.system(size: 11))
+                .help("A fonte mais leve afeta apenas textos curtos sem quebra automática. Códigos de barras e descrições longas permanecem iguais.")
+                Text("A prévia será atualizada com esta fonte.")
+                    .font(.system(size: 10)).foregroundStyle(palette.dim)
             }
         }
         .padding(.bottom, 13)
@@ -679,12 +735,12 @@ struct MainView: View {
         basicSliderControl(label, value: value, range: range, step: step, unit: unit)
     }
 
-    private func basicSliderControl(_ label: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double = 1, unit: String) -> some View {
+    private func basicSliderControl(_ label: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double = 1, unit: String, valueLabel: String? = nil) -> some View {
         VStack(spacing: 2) {
             HStack(spacing: 5) {
                 Text(label).font(.system(size: 12)).foregroundStyle(palette.muted).lineLimit(1).minimumScaleFactor(0.85)
                 Spacer(minLength: 3)
-                Text("\(formatted(value.wrappedValue)) \(unit)").font(.system(size: 11)).foregroundStyle(palette.muted).monospacedDigit().lineLimit(1)
+                Text(valueLabel ?? "\(formatted(value.wrappedValue)) \(unit)").font(.system(size: 11)).foregroundStyle(palette.muted).monospacedDigit().lineLimit(1)
             }
             Slider(value: value, in: range, step: step).controlSize(.small).tint(palette.accent)
         }
@@ -699,7 +755,14 @@ struct MainView: View {
             guard !choices.isEmpty else { return }
             value.wrappedValue = choices[min(choices.count - 1, max(0, Int(index.rounded())))]
         })
-        return basicSliderControl(friendlyOptionName(option.name), value: position, range: 0...Double(max(1, choices.count - 1)), unit: choices.isEmpty ? "" : "/ \(choices.last!)")
+        let displayedValue = choices.isEmpty ? current : choices[currentIndex]
+        return basicSliderControl(
+            friendlyOptionName(option.name),
+            value: position,
+            range: 0...Double(max(1, choices.count - 1)),
+            unit: "",
+            valueLabel: "\(displayedValue) / \(choices.last ?? fallback.upperBound)"
+        )
             .help("Opção CUPS \(option.name); as escolhas seguem os valores publicados pelo driver.")
     }
 
@@ -736,10 +799,12 @@ struct MainView: View {
                 .disabled(pdfURL == nil || !printers.contains(where: { $0.id == selectedPrinter }))
             }
             HStack(spacing: 5) {
-                Image(systemName: "checkmark").font(.system(size: 9, weight: .semibold))
-                Text("Ajustes salvos automaticamente").font(.system(size: 10))
+                Image(systemName: hasUnsavedProfileChanges ? "circle.fill" : "checkmark")
+                    .font(.system(size: hasUnsavedProfileChanges ? 6 : 9, weight: .semibold))
+                Text(hasUnsavedProfileChanges ? "Alterações não salvas · salve para manter" : "Perfis salvos")
+                    .font(.system(size: 10))
             }
-            .foregroundStyle(palette.dim).frame(maxWidth: .infinity)
+            .foregroundStyle(hasUnsavedProfileChanges ? palette.accent : palette.dim).frame(maxWidth: .infinity)
         }
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 11)
         .background(palette.panel)
@@ -763,7 +828,35 @@ struct MainView: View {
         let newProfile = PrintProfile(name: "Novo perfil \(profiles.count + 1)")
         profiles.append(newProfile)
         selectedProfileID = newProfile.id
-        try? ProfileStore.standard.save(profiles)
+    }
+
+    private func saveProfiles() {
+        do {
+            try ProfileStore.standard.save(profiles)
+            savedProfiles = profiles
+            status = "Perfis salvos"; statusIsError = false
+        } catch {
+            status = "Falha ao salvar perfis: \(error.localizedDescription)"; statusIsError = true
+        }
+    }
+
+    private func discardProfileChanges() {
+        let previousSelection = selectedProfileID
+        profiles = savedProfiles
+        if let previousSelection, profiles.contains(where: { $0.id == previousSelection }) {
+            selectedProfileID = previousSelection
+        } else {
+            selectedProfileID = profiles.first?.id
+        }
+        editingProfileID = nil
+        isProfileNameFocused = false
+        status = "Alterações descartadas"; statusIsError = false
+    }
+
+    private func restoreProfileDefaults() {
+        let current = profile.wrappedValue
+        profile.wrappedValue = PrintProfile(id: current.id, name: current.name)
+        status = "Padrões originais restaurados. Salve para manter as alterações."; statusIsError = false
     }
 
     private func surfaceButton<Label: View>(primary: Bool = false, fullWidth: Bool = false, action: @escaping () -> Void, @ViewBuilder label: () -> Label) -> some View {
@@ -880,19 +973,51 @@ struct MainView: View {
         }
     }
 
-    private func loadDocument(_ url: URL) {
+    private func loadDocument(_ url: URL, overprintChoice: Bool? = nil) {
+        let loadToken = UUID()
+        documentLoadToken = loadToken
+        previewToken = UUID()
+        removeTemporaryZPLPDF()
+        if let previewURL { try? FileManager.default.removeItem(at: previewURL) }
+        previewURL = nil
+        pdfURL = nil
+        documentDisplayName = url.lastPathComponent
+        originalDocumentPath = url.path
+        zplPaperWidthMM = nil
+        zplPaperHeightMM = nil
+        zplPaperSizeSource = ""
+        zplSourceURL = nil
+        zplOverprintChoice = overprintChoice
+        pendingOverprintURL = nil
+        textOverprintWarning = nil
+        zplColumnsOnSheet = 1
+        currentPage = 0
+
         let ext = url.pathExtension.lowercased()
-        if ext == "pdf" { loadPDF(url); return }
+        if ext == "pdf" { loadPDF(url, loadToken: loadToken); return }
         if ext == "zpl" || ext == "txt" {
             guard let data = try? Data(contentsOf: url), ZPLRenderingService.containsZPL(data) else {
                 status = "O arquivo de texto selecionado não contém um código ZPL válido."; statusIsError = true; return
             }
+            let overprintSummary = ZPLRenderingService.textOverprintSummary(in: data)
+            if overprintSummary.duplicateCount > 0, overprintChoice == nil {
+                zplSourceURL = url
+                pendingOverprintURL = url
+                textOverprintWarning = overprintSummary
+                status = "Sobreposição de texto detectada; aguardando sua escolha."; statusIsError = false
+                return
+            }
+            let withoutOverprints = overprintChoice == true ? ZPLRenderingService.removingTextOverprints(from: data) : data
+            let renderData = ZPLRenderingService.applyingTextStyle(zplTextStyle, to: withoutOverprints)
             let settings = profile.wrappedValue
             let density = zplDensity(for: settings)
             let dimensions = ZPLRenderingService.labelDimensions(in: data, fallbackWidthMM: settings.paperWidthMM, fallbackHeightMM: settings.paperHeightMM, dpmm: density)
             let declared = ZPLRenderingService.declaredDimensions(in: data)
-            zplPaperWidthMM = dimensions.width
+            let repeatsToColumns = ZPLRenderingService.shouldRepeatSingleLabel(in: data, labelWidthMM: settings.labelWidthMM, columns: settings.columns, columnGapMM: settings.columnGapMM, dpmm: density)
+            zplPaperWidthMM = repeatsToColumns ? settings.paperWidthMM : dimensions.width
             zplPaperHeightMM = dimensions.height
+            zplColumnsOnSheet = ZPLRenderingService.columnsOnSheet(in: data, labelWidthMM: settings.labelWidthMM, columns: settings.columns, columnGapMM: settings.columnGapMM, dpmm: density)
+            zplSourceURL = url
             if declared.width && declared.height {
                 zplPaperSizeSource = "Dimensões declaradas no ZPL"
             } else if declared.width || declared.height {
@@ -902,40 +1027,58 @@ struct MainView: View {
             } else {
                 zplPaperSizeSource = "Tamanho do perfil selecionado"
             }
-            convertZPL(url, fallbackWidthMM: settings.paperWidthMM, fallbackHeightMM: settings.paperHeightMM, density: density)
+            convertZPL(url, sourceData: renderData, settings: settings, density: density, loadToken: loadToken)
             return
         }
         status = "Formato não suportado. Selecione um PDF ou arquivo ZPL."; statusIsError = true
     }
 
-    private func loadPDF(_ url: URL) {
+    private func loadPDF(_ url: URL, loadToken: UUID) {
         guard PDFDocument(url: url) != nil else { status = "Não foi possível abrir este PDF"; statusIsError = true; return }
-        removeTemporaryZPLPDF()
-        pdfURL = url; documentDisplayName = url.lastPathComponent; originalDocumentPath = url.path
-        zplPaperWidthMM = nil; zplPaperHeightMM = nil
-        zplPaperSizeSource = ""
+        guard documentLoadToken == loadToken else { return }
+        pdfURL = url
         currentPage = 0; status = "PDF carregado"; statusIsError = false; updatePreview()
     }
 
-    private func convertZPL(_ url: URL, fallbackWidthMM: Double, fallbackHeightMM: Double, density: Int) {
+    private func resolveTextOverprint(remove: Bool) {
+        guard let url = pendingOverprintURL else { return }
+        pendingOverprintURL = nil
+        textOverprintWarning = nil
+        loadDocument(url, overprintChoice: remove)
+    }
+
+    private func convertZPL(_ url: URL, sourceData: Data, settings: PrintProfile, density: Int, loadToken: UUID) {
         status = "Convertendo ZPL localmente…"; statusIsError = false
         Task.detached(priority: .userInitiated) {
             do {
-                let rendered = try await ZPLRenderingService().render(sourceURL: url, fallbackWidthMM: fallbackWidthMM, fallbackHeightMM: fallbackHeightMM, dpmm: density)
+                let rendered = try await ZPLRenderingService().render(
+                    sourceURL: url,
+                    sourceData: sourceData,
+                    fallbackWidthMM: settings.paperWidthMM,
+                    fallbackHeightMM: settings.paperHeightMM,
+                    dpmm: density,
+                    labelWidthMM: settings.labelWidthMM,
+                    columns: settings.columns,
+                    columnGapMM: settings.columnGapMM
+                )
                 let output = FileManager.default.temporaryDirectory.appendingPathComponent("dn-smart-print-zpl-\(UUID().uuidString).pdf")
                 try rendered.pdfData.write(to: output, options: .atomic)
                 await MainActor.run {
-                    removeTemporaryZPLPDF()
+                    guard documentLoadToken == loadToken else { try? FileManager.default.removeItem(at: output); return }
                     pdfURL = output
                     documentDisplayName = url.lastPathComponent
                     originalDocumentPath = url.path
                     zplPaperWidthMM = rendered.paperWidthMM; zplPaperHeightMM = rendered.paperHeightMM
+                    zplColumnsOnSheet = rendered.columnsOnSheet
                     currentPage = 0
                     status = "ZPL convertido localmente · \(Int(rendered.paperWidthMM)) × \(Int(rendered.paperHeightMM)) mm"; statusIsError = false
                     updatePreview()
                 }
             } catch {
-                await MainActor.run { status = "Falha ao converter ZPL: \(error.localizedDescription)"; statusIsError = true }
+                await MainActor.run {
+                    guard documentLoadToken == loadToken else { return }
+                    status = "Falha ao converter ZPL: \(error.localizedDescription)"; statusIsError = true
+                }
             }
         }
     }
@@ -973,7 +1116,12 @@ struct MainView: View {
                     let oldURL = previewURL; previewURL = output
                     if let oldURL { try? FileManager.default.removeItem(at: oldURL) }
                 }
-            } catch { await MainActor.run { status = "Falha ao gerar prévia: \(error.localizedDescription)"; statusIsError = true } }
+            } catch {
+                await MainActor.run {
+                    guard previewToken == token else { return }
+                    status = "Falha ao gerar prévia: \(error.localizedDescription)"; statusIsError = true
+                }
+            }
         }
     }
 
@@ -987,7 +1135,7 @@ struct MainView: View {
     private func commitProfileRename() {
         guard let id = editingProfileID, let index = profiles.firstIndex(where: { $0.id == id }) else { return }
         let name = profileNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !name.isEmpty { profiles[index].name = name; try? ProfileStore.standard.save(profiles) }
+        if !name.isEmpty { profiles[index].name = name }
         editingProfileID = nil
         isProfileNameFocused = false
     }
@@ -1001,7 +1149,6 @@ struct MainView: View {
         guard profiles.count > 1, let index = profiles.firstIndex(where: { $0.id == item.id }) else { return }
         profiles.remove(at: index)
         if selectedProfileID == item.id { selectedProfileID = profiles[min(index, profiles.count - 1)].id }
-        try? ProfileStore.standard.save(profiles)
     }
 
     private func reprint(_ job: PrintJob) {
@@ -1012,12 +1159,16 @@ struct MainView: View {
     }
 
     private func printDocument(test: Bool) {
-        guard let sourceURL = pdfURL, let document = pdfDocument else { return }
+        guard let sourceURL = pdfURL, let document = PDFDocument(url: sourceURL) else { return }
         let displayName = documentDisplayName.isEmpty ? sourceURL.lastPathComponent : documentDisplayName
         let sourcePath = originalDocumentPath ?? sourceURL.path
+        let printedZPLTextStyle = zplSourceURL == nil ? nil : zplTextStyle.rawValue
         let selected = profile.wrappedValue, printerID = selectedPrinter, count = test ? 1 : copies
         let service = cups
         let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent("dn-smart-print-\(UUID().uuidString).pdf")
+        let sourceSnapshotURL = FileManager.default.temporaryDirectory.appendingPathComponent("dn-smart-print-source-\(UUID().uuidString).pdf")
+        do { try FileManager.default.copyItem(at: sourceURL, to: sourceSnapshotURL) }
+        catch { status = "Não foi possível preparar uma cópia estável do documento: \(error.localizedDescription)"; statusIsError = true; return }
         let paperWidth = zplPaperWidthMM ?? selected.paperWidthMM
         let paperHeight = zplPaperHeightMM ?? selected.paperHeightMM
         let values: [(String, String)] = [
@@ -1030,16 +1181,18 @@ struct MainView: View {
         status = "Preparando documento…"; statusIsError = false
         Task.detached(priority: .userInitiated) {
             do {
-                try PDFLayoutService().render(sourceURL: sourceURL, outputURL: outputURL, paperWidthMM: paperWidth, paperHeightMM: paperHeight, scalePercent: selected.scale, rotation: selected.manualRotation, offsetXMM: selected.layoutOffsetXMM, offsetYMM: selected.layoutOffsetYMM, centered: selected.centerContent, layoutMode: selected.layoutMode ?? .fit, pageIndices: test ? [0] : nil)
+                try PDFLayoutService().render(sourceURL: sourceSnapshotURL, outputURL: outputURL, paperWidthMM: paperWidth, paperHeightMM: paperHeight, scalePercent: selected.scale, rotation: selected.manualRotation, offsetXMM: selected.layoutOffsetXMM, offsetYMM: selected.layoutOffsetYMM, centered: selected.centerContent, layoutMode: selected.layoutMode ?? .fit, pageIndices: test ? [0] : nil)
                 let response = try service.printPDF(outputURL, printer: printerID, options: values, copies: count)
-                let job = PrintJob(documentName: displayName, printerID: printerID, profileName: selected.name, copies: count, pageCount: test ? min(1, pageCount) : pageCount, options: Dictionary(uniqueKeysWithValues: values), cupsResponse: response, sourcePath: sourcePath, paperWidthMM: paperWidth, paperHeightMM: paperHeight, scalePercent: selected.scale, rotation: selected.manualRotation, offsetXMM: selected.layoutOffsetXMM, offsetYMM: selected.layoutOffsetYMM, centered: selected.centerContent, layoutMode: selected.layoutMode ?? .fit)
+                let job = PrintJob(documentName: displayName, printerID: printerID, profileName: selected.name, copies: count, pageCount: test ? min(1, pageCount) : pageCount, options: Dictionary(uniqueKeysWithValues: values), cupsResponse: response, sourcePath: sourcePath, paperWidthMM: paperWidth, paperHeightMM: paperHeight, scalePercent: selected.scale, rotation: selected.manualRotation, offsetXMM: selected.layoutOffsetXMM, offsetYMM: selected.layoutOffsetYMM, centered: selected.centerContent, layoutMode: selected.layoutMode ?? .fit, zplTextStyle: printedZPLTextStyle)
                 await MainActor.run {
                     history.insert(job, at: 0); try? PrintHistoryStore.standard.save(history)
                     status = test ? "Impressão de teste enviada · \(response)" : "Trabalho enviado · \(response)"; statusIsError = false
                 }
                 try? FileManager.default.removeItem(at: outputURL)
+                try? FileManager.default.removeItem(at: sourceSnapshotURL)
             } catch {
                 try? FileManager.default.removeItem(at: outputURL)
+                try? FileManager.default.removeItem(at: sourceSnapshotURL)
                 await MainActor.run { status = "Falha na impressão: \(error.localizedDescription)"; statusIsError = true }
             }
         }
@@ -1057,7 +1210,10 @@ struct MainView: View {
             do {
                 let layoutSourceURL: URL
                 if isZPL {
-                    let rendered = try await ZPLRenderingService().render(sourceURL: sourceURL, fallbackWidthMM: layout.paperWidthMM, fallbackHeightMM: layout.paperHeightMM, dpmm: dpmm)
+                    let sourceData = try Data(contentsOf: sourceURL)
+                    let textStyle = ZPLRenderingService.TextStyle(rawValue: layout.zplTextStyle ?? "") ?? .original
+                    let renderData = ZPLRenderingService.applyingTextStyle(textStyle, to: sourceData)
+                    let rendered = try await ZPLRenderingService().render(sourceURL: sourceURL, sourceData: renderData, fallbackWidthMM: layout.paperWidthMM, fallbackHeightMM: layout.paperHeightMM, dpmm: dpmm)
                     let url = FileManager.default.temporaryDirectory.appendingPathComponent("dn-smart-print-reprint-zpl-\(UUID().uuidString).pdf")
                     try rendered.pdfData.write(to: url, options: .atomic)
                     convertedURL = url
@@ -1067,7 +1223,7 @@ struct MainView: View {
                 }
                 try PDFLayoutService().render(sourceURL: layoutSourceURL, outputURL: outputURL, paperWidthMM: layout.paperWidthMM, paperHeightMM: layout.paperHeightMM, scalePercent: layout.scalePercent, rotation: layout.rotation, offsetXMM: layout.offsetXMM, offsetYMM: layout.offsetYMM, centered: layout.centered, layoutMode: layout.layoutMode ?? .fit)
                 let response = try service.printPDF(outputURL, printer: printerID, options: cupOptions, copies: copies)
-                let repeated = PrintJob(documentName: sourceURL.lastPathComponent, printerID: printerID, profileName: profileName, copies: copies, pageCount: layout.pageCount, options: options, cupsResponse: response, sourcePath: sourceURL.path, paperWidthMM: layout.paperWidthMM, paperHeightMM: layout.paperHeightMM, scalePercent: layout.scalePercent, rotation: layout.rotation, offsetXMM: layout.offsetXMM, offsetYMM: layout.offsetYMM, centered: layout.centered, layoutMode: layout.layoutMode ?? .fit)
+                let repeated = PrintJob(documentName: sourceURL.lastPathComponent, printerID: printerID, profileName: profileName, copies: copies, pageCount: layout.pageCount, options: options, cupsResponse: response, sourcePath: sourceURL.path, paperWidthMM: layout.paperWidthMM, paperHeightMM: layout.paperHeightMM, scalePercent: layout.scalePercent, rotation: layout.rotation, offsetXMM: layout.offsetXMM, offsetYMM: layout.offsetYMM, centered: layout.centered, layoutMode: layout.layoutMode ?? .fit, zplTextStyle: layout.zplTextStyle)
                 await MainActor.run { history.insert(repeated, at: 0); try? PrintHistoryStore.standard.save(history); status = "Reimpressão enviada · \(response)"; statusIsError = false }
                 try? FileManager.default.removeItem(at: outputURL)
                 if let convertedURL { try? FileManager.default.removeItem(at: convertedURL) }

@@ -4,10 +4,28 @@ import ImageIO
 import Darwin
 
 public struct ZPLRenderingService: Sendable {
+    public enum TextStyle: String, CaseIterable, Sendable {
+        case original
+        case lighter
+
+        public var title: String {
+            switch self {
+            case .original: return "Original do ZPL"
+            case .lighter: return "Mais leve"
+            }
+        }
+    }
+
     public struct RenderedLabel: Sendable {
         public let pdfData: Data
         public let paperWidthMM: Double
         public let paperHeightMM: Double
+        public let columnsOnSheet: Int
+    }
+
+    public struct TextOverprintSummary: Sendable {
+        public let duplicateCount: Int
+        public let examples: [String]
     }
 
     public enum RenderingError: LocalizedError {
@@ -70,15 +88,36 @@ public struct ZPLRenderingService: Sendable {
 
     public init() {}
 
-    public func render(sourceURL: URL, fallbackWidthMM: Double, fallbackHeightMM: Double, dpmm: Int) async throws -> RenderedLabel {
-        let zpl = try Data(contentsOf: sourceURL)
+    /// Uses a regular sans-serif face for short, explicitly-fonted text fields.
+    /// Wrapped fields and barcodes retain their original rendering to avoid changing line breaks.
+    public static func applyingTextStyle(_ style: TextStyle, to data: Data) -> Data {
+        guard style == .lighter, let source = String(data: data, encoding: .utf8) else { return data }
+        let fontPattern = try? NSRegularExpression(pattern: #"(?i)\^A0(?=[NRIB],)"#)
+        let chunks = source.components(separatedBy: "^FS")
+        let transformed = chunks.map { chunk -> String in
+            let uppercased = chunk.uppercased()
+            guard uppercased.contains("^FD"), !uppercased.contains("^FB"),
+                  let fontPattern,
+                  let match = fontPattern.firstMatch(in: chunk, range: NSRange(chunk.startIndex..., in: chunk)),
+                  let range = Range(match.range, in: chunk) else { return chunk }
+            var result = chunk
+            result.replaceSubrange(range, with: "^AZ")
+            return result
+        }.joined(separator: "^FS")
+        return transformed.data(using: .utf8) ?? data
+    }
+
+    public func render(sourceURL: URL, sourceData: Data? = nil, fallbackWidthMM: Double, fallbackHeightMM: Double, dpmm: Int, labelWidthMM: Double? = nil, columns: Int = 1, columnGapMM: Double = 0) async throws -> RenderedLabel {
+        let zpl = try sourceData ?? Data(contentsOf: sourceURL)
         guard Self.containsZPL(zpl) else { throw RenderingError.invalidZPL }
         guard zpl.count <= 1_000_000 else { throw RenderingError.fileTooLarge }
 
         let dpi = Self.dpi(for: dpmm)
         let dotsPerMM = Double(dpi) / 25.4
         let dimensions = Self.labelDimensions(in: zpl, fallbackWidthMM: fallbackWidthMM, fallbackHeightMM: fallbackHeightMM, dpmm: dpmm)
-        let paperWidthMM = dimensions.width
+        let labelWidth = max(1, labelWidthMM ?? (fallbackWidthMM / Double(max(1, columns))))
+        let repeatSingleLabel = Self.shouldRepeatSingleLabel(in: zpl, labelWidthMM: labelWidth, columns: columns, columnGapMM: columnGapMM, dpmm: dpmm)
+        let paperWidthMM = repeatSingleLabel ? labelWidth * Double(columns) + columnGapMM * Double(max(0, columns - 1)) : dimensions.width
         let paperHeightMM = dimensions.height
         guard paperWidthMM.isFinite, paperHeightMM.isFinite,
               (1...381).contains(paperWidthMM), (1...381).contains(paperHeightMM) else {
@@ -89,7 +128,8 @@ public struct ZPLRenderingService: Sendable {
         }
 
         let declared = Self.declaredDimensions(in: zpl)
-        let widthDots = declared.width ? 0 : Int32((paperWidthMM * dotsPerMM).rounded())
+        let renderWidthMM = repeatSingleLabel ? labelWidth : paperWidthMM
+        let widthDots = declared.width ? 0 : Int32((renderWidthMM * dotsPerMM).rounded())
         let heightDots = declared.height ? 0 : Int32((paperHeightMM * dotsPerMM).rounded())
         var pngsAddress: UnsafeMutableRawPointer?
         var count: Int32 = 0
@@ -103,6 +143,8 @@ public struct ZPLRenderingService: Sendable {
         guard count <= 100 else { throw RenderingError.tooManyLabels }
 
         let pageRect = CGRect(x: 0, y: 0, width: paperWidthMM * 72 / 25.4, height: paperHeightMM * 72 / 25.4)
+        let labelRectWidth = labelWidth * 72 / 25.4
+        let columnStep = (labelWidth + columnGapMM) * 72 / 25.4
         var mediaBox = pageRect
         let mutablePDFData = NSMutableData()
         guard let consumer = CGDataConsumer(data: mutablePDFData as CFMutableData),
@@ -119,7 +161,13 @@ public struct ZPLRenderingService: Sendable {
                     throw RenderingError.invalidImage
                 }
                 context.beginPDFPage(nil)
-                context.draw(image, in: pageRect)
+                if repeatSingleLabel {
+                    for column in 0..<max(1, columns) {
+                        context.draw(image, in: CGRect(x: Double(column) * columnStep, y: 0, width: labelRectWidth, height: pageRect.height))
+                    }
+                } else {
+                    context.draw(image, in: pageRect)
+                }
                 context.endPDFPage()
             }
             context.closePDF()
@@ -132,7 +180,7 @@ public struct ZPLRenderingService: Sendable {
         guard pdfData.starts(with: Data("%PDF".utf8)) else {
             throw RenderingError.cannotCreatePDF
         }
-        return RenderedLabel(pdfData: pdfData, paperWidthMM: paperWidthMM, paperHeightMM: paperHeightMM)
+        return RenderedLabel(pdfData: pdfData, paperWidthMM: paperWidthMM, paperHeightMM: paperHeightMM, columnsOnSheet: Self.columnsOnSheet(in: zpl, labelWidthMM: labelWidth, columns: columns, columnGapMM: columnGapMM, dpmm: dpmm))
     }
 
     public static func containsZPL(_ data: Data) -> Bool {
@@ -141,6 +189,59 @@ public struct ZPLRenderingService: Sendable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .uppercased()
         return normalized.hasPrefix("^XA") || normalized.hasPrefix("~XA")
+    }
+
+    /// Detects repeated text fields with identical font and payload placed within one printer dot.
+    /// The source ZPL remains untouched; callers can offer removal as an explicit choice.
+    public static func textOverprintSummary(in data: Data) -> TextOverprintSummary {
+        guard let source = String(data: data, encoding: .utf8) else {
+            return TextOverprintSummary(duplicateCount: 0, examples: [])
+        }
+        let ranges = duplicateTextFieldRanges(in: source)
+        guard !ranges.isEmpty,
+              let regex = try? NSRegularExpression(pattern: #"(?is)\^(FO|FT)\s*(-?\d+)\s*,\s*(-?\d+)(.*?)\^FD(.*?)\^FS"#) else {
+            return TextOverprintSummary(duplicateCount: 0, examples: [])
+        }
+        let nsSource = source as NSString
+        var examples: [String] = []
+        for range in ranges {
+            guard let match = regex.firstMatch(in: source, range: range), match.numberOfRanges > 5 else { continue }
+            let value = nsSource.substring(with: match.range(at: 5)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty, !examples.contains(value) { examples.append(value) }
+        }
+        return TextOverprintSummary(duplicateCount: ranges.count, examples: Array(examples.prefix(3)))
+    }
+
+    /// Returns a copy of the ZPL with only near-identical repeated text fields removed.
+    public static func removingTextOverprints(from data: Data) -> Data {
+        guard let source = String(data: data, encoding: .utf8) else { return data }
+        let ranges = duplicateTextFieldRanges(in: source).sorted { $0.location > $1.location }
+        guard !ranges.isEmpty else { return data }
+        let result = NSMutableString(string: source)
+        for range in ranges { result.deleteCharacters(in: range) }
+        return (result as String).data(using: .utf8) ?? data
+    }
+
+    private static func duplicateTextFieldRanges(in source: String) -> [NSRange] {
+        guard let regex = try? NSRegularExpression(pattern: #"(?is)\^(FO|FT)\s*(-?\d+)\s*,\s*(-?\d+)(.*?)\^FD(.*?)\^FS"#) else { return [] }
+        let matches = regex.matches(in: source, range: NSRange(source.startIndex..., in: source))
+        let nsSource = source as NSString
+        var retained: [(range: NSRange, x: Int, y: Int, commands: String, payload: String)] = []
+        var duplicates: [NSRange] = []
+        for match in matches {
+            guard match.numberOfRanges > 5,
+                  let x = Int(nsSource.substring(with: match.range(at: 2))),
+                  let y = Int(nsSource.substring(with: match.range(at: 3))) else { continue }
+            let commands = nsSource.substring(with: match.range(at: 4)).trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            let payload = nsSource.substring(with: match.range(at: 5)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !payload.isEmpty else { continue }
+            let duplicate = retained.contains { prior in
+                prior.payload == payload && prior.commands == commands && abs(prior.x - x) <= 1 && abs(prior.y - y) <= 1 && (prior.x != x || prior.y != y)
+            }
+            if duplicate { duplicates.append(match.range)
+            } else { retained.append((match.range, x, y, commands, payload)) }
+        }
+        return duplicates
     }
 
     public static func labelDimensions(in data: Data, fallbackWidthMM: Double, fallbackHeightMM: Double, dpmm: Int) -> (width: Double, height: Double) {
@@ -162,6 +263,32 @@ public struct ZPLRenderingService: Sendable {
             capture(#"\^PW\s*(\d+)"#, in: source) != nil,
             capture(#"\^LL\s*(\d+)"#, in: source) != nil
         )
+    }
+
+    public static func shouldRepeatSingleLabel(in data: Data, labelWidthMM: Double, columns: Int, columnGapMM: Double, dpmm: Int) -> Bool {
+        guard columns > 1, labelWidthMM.isFinite, labelWidthMM > 0 else { return false }
+        let source = String(decoding: data, as: UTF8.self)
+        let density = Double([6, 8, 12, 24].contains(dpmm) ? dpmm : 8)
+        let declaredWidthMM = capture(#"\^PW\s*(\d+)"#, in: source).flatMap(Double.init).map { $0 / density }
+        let contentWidthMM = inferredContentExtents(in: source).width / density
+        let measuredWidthMM = declaredWidthMM ?? contentWidthMM
+        guard measuredWidthMM > 0 else { return false }
+        // Leave room for margins and slight text/barcode overhang, while distinguishing a full multi-column ZPL.
+        let singleLabelLimit = labelWidthMM + max(2, columnGapMM) + labelWidthMM * 0.5
+        return measuredWidthMM <= singleLabelLimit
+    }
+
+    public static func columnsOnSheet(in data: Data, labelWidthMM: Double, columns: Int, columnGapMM: Double, dpmm: Int) -> Int {
+        guard labelWidthMM.isFinite, labelWidthMM > 0 else { return 1 }
+        if shouldRepeatSingleLabel(in: data, labelWidthMM: labelWidthMM, columns: columns, columnGapMM: columnGapMM, dpmm: dpmm) {
+            return max(1, columns)
+        }
+        let source = String(decoding: data, as: UTF8.self)
+        let density = Double([6, 8, 12, 24].contains(dpmm) ? dpmm : 8)
+        let widthMM = capture(#"\^PW\s*(\d+)"#, in: source).flatMap(Double.init).map { $0 / density }
+            ?? inferredContentExtents(in: source).width / density
+        let inferred = Int(((widthMM + columnGapMM) / (labelWidthMM + columnGapMM)).rounded())
+        return min(8, max(1, inferred))
     }
 
     private static func dpi(for dpmm: Int) -> Int {
@@ -196,6 +323,9 @@ public struct ZPLRenderingService: Sendable {
                let boxHeight = capture(#"\^GB\s*\d+\s*,\s*(\d+)"#, in: nearby).flatMap(Double.init) {
                 maxX = max(maxX, Double(x) + boxWidth)
                 maxY = max(maxY, Double(y) + boxHeight)
+            }
+            if let blockWidth = capture(#"\^FB\s*(\d+)"#, in: nearby).flatMap(Double.init) {
+                maxX = max(maxX, Double(x) + blockWidth)
             }
             if let totalBytes = capture(#"\^GFA\s*\d+\s*,\s*(\d+)"#, in: nearby).flatMap(Double.init),
                let bytesPerRow = capture(#"\^GFA\s*\d+\s*,\s*\d+\s*,\s*(\d+)"#, in: nearby).flatMap(Double.init), bytesPerRow > 0 {
