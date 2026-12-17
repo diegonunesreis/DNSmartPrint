@@ -1,9 +1,25 @@
 # Impressão e parâmetros
 
-O app usa `/usr/bin/lpstat`, `/usr/bin/lpoptions` e `/usr/bin/lp`, invocados com argumentos separados por `Foundation.Process`. Cada trabalho recebe explicitamente suas opções, sem alterar os padrões globais do CUPS. O caminho de referência validado pelo proprietário usou `media=Custom.80x25mm`, `fit-to-page`, `OP_PrintSpeed=8`, `OP_PrintDensity=6`, `OP_LabelGAP=2`, `OP_Rotate=0` e offsets zero.
+O app consulta as impressoras e opções disponíveis com `/usr/bin/lpstat` e `/usr/bin/lpoptions` e envia trabalhos com `/usr/bin/lp`. Os programas são invocados com argumentos separados por `Foundation.Process`. Cada trabalho recebe explicitamente suas opções; os padrões globais do CUPS não são alterados.
 
-Opções `OP_*` são proprietárias do driver. O app exibe escolhas descobertas em `lpoptions -l` e persiste os valores de perfil; não presume unidade nem semântica. Transformações de conteúdo são aplicadas no PDF com PDFKit/Core Graphics antes de enviar. Os offsets de layout do app são distintos dos offsets do driver.
+## PDF e páginas
 
-A impressão de teste gera um PDF de uma página (a primeira página do documento) e uma cópia. A impressão normal processa todas as páginas. Os PDFs fonte não são copiados pelo histórico: ele registra o caminho original, as opções efetivamente enviadas e os dados do trabalho CUPS; a reimpressão requer que o original continue no mesmo local.
+PDFs são ajustados ao tamanho de mídia escolhido usando PDFKit e Core Graphics. É possível selecionar todas as páginas ou informar páginas e intervalos, por exemplo `1-5, 8, 11-13`. A seleção é validada antes do envio. **Imprimir teste** envia uma cópia da primeira página selecionada. A seleção também é registrada no histórico para reimpressão.
 
-Arquivos ZPL e arquivos `.txt` que começam com comandos ZPL são convertidos localmente para PDF pelo renderizador Go-ZPL incluído no app. O conteúdo não é enviado pela internet. A conversão respeita `^PW` e `^LL`; quando o arquivo não declara essas dimensões, usa as dimensões do perfil selecionado. A resolução é obtida da opção `Resolution` do perfil, com 203 dpi como padrão. O tamanho resultante também é usado no preview, no CUPS e na reimpressão. Arquivos com várias etiquetas viram páginas separadas do PDF. Perfis diferentes permitem preparar, por exemplo, mídia 40 × 25 mm para uma coluna, 80 × 25 mm para duas colunas e 100 × 150 mm para etiquetas de volume. O arquivo `THIRD_PARTY_NOTICES.md` contém a licença MIT do componente.
+Em impressoras de folha, o app usa os formatos anunciados pelo driver quando disponíveis. Caso o driver não publique formatos, apresenta tamanhos comuns e detecta as dimensões do PDF para manter o tamanho original quando necessário. Em rolos, o perfil define largura e altura da etiqueta, número de colunas e espaçamento, e o app calcula a largura total da mídia.
+
+O layout permite escala, modo de dimensionamento (preencher, ajustar ou tamanho original), rotação, centralização e deslocamentos. As opções de impressora e os valores definidos no perfil são enviados em cada trabalho.
+
+## ZPL
+
+Arquivos `.zpl` e `.txt` que começam com comandos ZPL são convertidos localmente para PDF pelo renderizador empacotado com o app. O conteúdo não é enviado pela internet. A conversão usa dimensões declaradas no ZPL; quando elas faltam, estima o tamanho pelo conteúdo e usa o perfil como referência. Arquivos com várias etiquetas viram páginas separadas. Quando o ZPL contém uma etiqueta e o perfil selecionado prevê múltiplas colunas, a arte pode ser repetida nas colunas.
+
+Ao importar ZPL, o app procura campos de texto repetidos com o mesmo conteúdo e fonte em posições praticamente idênticas. Se detectar sobreposição, pergunta se deve remover os campos repetidos ou manter o arquivo original. A opção **Mais leve** troca a fonte padrão A0 por uma fonte sem serifa em campos de texto não quebrados; campos com quebra automática permanecem como estão.
+
+## Opções do driver
+
+Opções como `OP_PrintSpeed`, `OP_PrintDensity` e offsets `OP_*` pertencem ao driver e podem variar por impressora. O app oferece valores que o CUPS publica, mantém as chaves e os valores originais ao enviar e não presume unidades ou significados que o driver não documenta. Densidade e velocidade só aparecem quando o driver publica esses controles.
+
+## Histórico
+
+O histórico guarda o caminho do documento original, as opções enviadas, o perfil e os parâmetros do layout; não copia o arquivo. A reimpressão depende de o documento original continuar acessível no mesmo caminho. Para trabalhos com seleção personalizada, as páginas escolhidas também são guardadas.
