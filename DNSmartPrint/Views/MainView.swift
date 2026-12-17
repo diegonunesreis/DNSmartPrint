@@ -33,12 +33,18 @@ struct MainView: View {
     @State private var options: [PrinterOption] = []
     @State private var optionsForPrinterID: String?
     @State private var copies = 1
+    @State private var pageSelectionMode = "all"
+    @State private var pageRangeInput = ""
     @State private var currentPage = 0
     @State private var history = PrintHistoryStore.standard.load()
     @State private var searchText = ""
     @State private var selectedHistoryJob: PrintJob?
     @State private var profilePendingDeletion: PrintProfile?
     @State private var isShowingDiscardConfirmation = false
+    @State private var isShowingSaveConfirmation = false
+    @State private var isShowingNewProfileSheet = false
+    @State private var newProfileNameDraft = ""
+    @State private var newProfileNameError: String?
     @State private var isShowingPreferences = false
     @State private var isShowingGrid = true
     @State private var zoom = 100.0
@@ -105,7 +111,17 @@ struct MainView: View {
     private var selectedPrinterName: String { printers.first(where: { $0.id == selectedPrinter })?.displayName ?? selectedPrinter }
     private var columnCount: Int { isLabelPrinter ? (zplPaperWidthMM == nil ? max(1, profile.wrappedValue.columns) : max(1, zplColumnsOnSheet)) : 1 }
     private var documentPageCount: Int { max(1, pdfDocument?.pageCount ?? 1) }
-    private var estimatedLabelCount: Int { copies * documentPageCount * columnCount }
+    private var parsedPageSelection: [Int]? {
+        guard pageSelectionMode == "custom" else { return nil }
+        return parsePageRange(pageRangeInput, pageCount: documentPageCount)
+    }
+    private var selectedPageIndices: [Int] {
+        if pageSelectionMode == "custom" { return parsedPageSelection ?? [] }
+        return Array(0..<documentPageCount)
+    }
+    private var isPageSelectionValid: Bool { pageSelectionMode == "all" || parsedPageSelection != nil }
+    private var selectedPageCount: Int { selectedPageIndices.count }
+    private var estimatedLabelCount: Int { copies * selectedPageCount * columnCount }
     private var printItemTitle: String {
         let count = estimatedLabelCount
         let unit = isLabelPrinter ? (count == 1 ? "etiqueta" : "etiquetas") : (count == 1 ? "folha" : "folhas")
@@ -163,6 +179,11 @@ struct MainView: View {
             Button("Descartar alterações", role: .destructive) { discardProfileChanges() }
             Button("Continuar editando", role: .cancel) { }
         } message: { Text("Todos os perfis voltarão à última versão salva.") }
+        .confirmationDialog("Salvar alterações dos presets?", isPresented: $isShowingSaveConfirmation, titleVisibility: .visible) {
+            Button("Salvar alterações") { saveProfiles() }
+            Button("Cancelar", role: .cancel) { }
+        } message: { Text("Os presets alterados serão atualizados permanentemente.") }
+        .sheet(isPresented: $isShowingNewProfileSheet) { newProfileSheet }
         .alert("Sobreposição de texto detectada", isPresented: Binding(get: { textOverprintWarning != nil }, set: { if !$0, pendingOverprintURL != nil { resolveTextOverprint(remove: false) } })) {
             Button("Remover sobreposições", action: { resolveTextOverprint(remove: true) })
             Button("Manter como está", role: .cancel, action: { resolveTextOverprint(remove: false) })
@@ -617,12 +638,34 @@ struct MainView: View {
                     }
                 }
                 iconButton("arrow.clockwise", help: "Restaurar os padrões originais desta predefinição") { restoreProfileDefaults() }
-                surfaceButton(primary: hasUnsavedProfileChanges, action: saveProfiles) {
-                    Label("Salvar", systemImage: "square.and.arrow.down")
+                HStack(spacing: 0) {
+                    Button { isShowingSaveConfirmation = true } label: {
+                        Label("Salvar", systemImage: "square.and.arrow.down")
+                            .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.leading, 11).padding(.trailing, 9).padding(.vertical, 9)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!hasUnsavedProfileChanges)
+                    .opacity(hasUnsavedProfileChanges ? 1 : 0.55)
+                    Rectangle().fill(Color.white.opacity(0.24)).frame(width: 1, height: 18)
+                    Menu {
+                        Button("Salvar como novo preset…", systemImage: "plus") { beginCreateProfile() }
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .frame(width: 30, height: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .buttonStyle(.plain)
+                    .help("Criar um novo preset com as configurações atuais")
                 }
-                .disabled(!hasUnsavedProfileChanges)
-                .opacity(hasUnsavedProfileChanges ? 1 : 0.48)
-                .help(hasUnsavedProfileChanges ? "Salvar alterações dos perfis" : "Nenhuma alteração para salvar")
+                .foregroundStyle(Color.white)
+                .background(palette.blue, in: RoundedRectangle(cornerRadius: 6))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .help(hasUnsavedProfileChanges ? "Salvar alterações (será pedida confirmação)" : "Criar um novo preset pelo menu")
             }
             .padding(.horizontal, 16).padding(.vertical, 14)
             .overlay(alignment: .bottom) { palette.line.frame(height: 1) }
@@ -667,9 +710,9 @@ struct MainView: View {
             } else {
                 if let mediaOption = sheetMediaOption, !mediaOption.values.isEmpty {
                     Picker("Formato do papel", selection: sheetMediaBinding(for: mediaOption)) {
-                        ForEach(mediaOption.values, id: \.self) { value in
-                            let title = PaperMediaFormat.resolve(value).map { "\($0.title) · \(Int($0.widthMM.rounded())) × \(Int($0.heightMM.rounded())) mm" } ?? friendlyOptionValue(value, for: mediaOption.name)
-                            Text(title).tag(value)
+                        ForEach(mediaOption.values.indices, id: \.self) { index in
+                            let value = mediaOption.values[index]
+                            Text(paperFormatOptionTitle(value, in: mediaOption, at: index)).tag(value)
                         }
                     }
                     .pickerStyle(.menu)
@@ -878,7 +921,7 @@ struct MainView: View {
         })
         let displayedValue = choices.isEmpty ? current : choices[currentIndex]
         return basicSliderControl(
-            friendlyOptionName(option.name),
+            friendlyOptionName(option),
             value: position,
             range: 0...Double(max(1, choices.count - 1)),
             unit: "",
@@ -902,22 +945,47 @@ struct MainView: View {
                 .controlSize(.small)
                 .accessibilityLabel("Número de cópias")
             }
+            if documentPageCount > 1 {
+                HStack {
+                    Text("Páginas").font(.system(size: 12)).foregroundStyle(palette.muted)
+                    Spacer()
+                    Picker("Páginas", selection: $pageSelectionMode) {
+                        Text("Todas").tag("all")
+                        Text("Personalizadas").tag("custom")
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                }
+                if pageSelectionMode == "custom" {
+                    TextField("Ex.: 1-5, 8, 11-13", text: $pageRangeInput)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                    if isPageSelectionValid {
+                        Text("\(selectedPageCount) de \(documentPageCount) páginas selecionadas")
+                            .font(.system(size: 10)).foregroundStyle(palette.muted)
+                    } else {
+                        Text("Informe páginas entre 1 e \(documentPageCount), separadas por vírgula.")
+                            .font(.system(size: 10)).foregroundStyle(palette.red)
+                    }
+                }
+            }
             HStack(alignment: .firstTextBaseline) {
                 Text(printItemTitle)
                     .font(.system(size: 19, weight: .bold)).tracking(-0.4).lineLimit(1).minimumScaleFactor(0.75)
                 Spacer(minLength: 4)
-                Text("\(copies * documentPageCount) \(copies * documentPageCount == 1 ? "página" : "páginas")")
+                Text("\(copies * selectedPageCount) \(copies * selectedPageCount == 1 ? "página" : "páginas")")
                     .font(.system(size: 11)).foregroundStyle(palette.muted).lineLimit(1)
             }
             VStack(spacing: 6) {
                 surfaceButton(fullWidth: true, action: { printDocument(test: true) }) {
                     Label("Imprimir teste", systemImage: "testtube.2")
                 }
-                .disabled(pdfURL == nil || !printers.contains(where: { $0.id == selectedPrinter }))
+                .disabled(pdfURL == nil || !printers.contains(where: { $0.id == selectedPrinter }) || !isPageSelectionValid)
                 surfaceButton(primary: true, fullWidth: true, action: { printDocument(test: false) }) {
                     Label("Imprimir \(printItemTitle)", systemImage: "printer")
                 }
-                .disabled(pdfURL == nil || !printers.contains(where: { $0.id == selectedPrinter }))
+                .disabled(pdfURL == nil || !printers.contains(where: { $0.id == selectedPrinter }) || !isPageSelectionValid)
             }
             HStack(spacing: 5) {
                 Image(systemName: hasUnsavedProfileChanges ? "circle.fill" : "checkmark")
@@ -930,6 +998,29 @@ struct MainView: View {
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 11)
         .background(palette.panel)
         .overlay(alignment: .top) { palette.line.frame(height: 1) }
+    }
+
+    private var newProfileSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Salvar como novo preset").font(.system(size: 17, weight: .semibold))
+            Text("O novo preset será criado com as configurações atuais.")
+                .font(.system(size: 12)).foregroundStyle(palette.muted)
+            TextField("Nome do preset", text: $newProfileNameDraft)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(createNamedProfile)
+            if let newProfileNameError {
+                Text(newProfileNameError).font(.system(size: 11)).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                surfaceButton(action: { isShowingNewProfileSheet = false }) { Text("Cancelar") }
+                surfaceButton(primary: true, action: createNamedProfile) { Text("Criar preset") }
+                    .disabled(newProfileNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(22).frame(width: 380)
+        .background(palette.panel)
+        .preferredColorScheme(isDarkTheme ? .dark : .light)
     }
 
     private var preferencesSheet: some View {
@@ -949,6 +1040,38 @@ struct MainView: View {
         let newProfile = PrintProfile(name: "Novo perfil \(profiles.count + 1)")
         profiles.append(newProfile)
         selectedProfileID = newProfile.id
+    }
+
+    private func beginCreateProfile() {
+        newProfileNameDraft = "\(profile.wrappedValue.name) (cópia)"
+        newProfileNameError = nil
+        isShowingNewProfileSheet = true
+    }
+
+    private func createNamedProfile() {
+        let name = newProfileNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        guard !(profiles + savedProfiles).contains(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) else {
+            newProfileNameError = "Já existe um preset com esse nome."
+            return
+        }
+
+        var created = profile.wrappedValue
+        created.id = UUID()
+        created.name = name
+        var persistedProfiles = savedProfiles
+        persistedProfiles.append(created)
+        do {
+            try ProfileStore.standard.save(persistedProfiles)
+            savedProfiles = persistedProfiles
+            profiles.append(created)
+            selectedProfileID = created.id
+            isShowingNewProfileSheet = false
+            newProfileNameError = nil
+            status = "Preset \(name) criado e salvo"; statusIsError = false
+        } catch {
+            newProfileNameError = "Não foi possível salvar o preset: \(error.localizedDescription)"
+        }
     }
 
     private func saveProfiles() {
@@ -990,17 +1113,24 @@ struct MainView: View {
     }
 
     @ViewBuilder private func optionPicker(_ option: PrinterOption, selected value: Binding<Int>) -> some View {
-        Picker(friendlyOptionName(option.name), selection: value) {
-            ForEach(option.values, id: \.self) { Text(friendlyOptionValue($0, for: option.name)).tag(Int($0) ?? 0) }
+        Picker(friendlyOptionName(option), selection: value) {
+            ForEach(option.values, id: \.self) { Text(friendlyOptionValue($0, for: option)).tag(Int($0) ?? 0) }
         }
         .help("Nome CUPS: \(option.name). Os valores são enviados ao driver sem alteração.")
     }
 
     private func dynamicOptionPicker(_ option: PrinterOption) -> some View {
         let selection = Binding<String>(get: { profile.wrappedValue.driverOptions[option.name] ?? option.defaultValue ?? option.values.first ?? "" }, set: { profile.wrappedValue.driverOptions[option.name] = $0 })
-        return AnyView(Picker(friendlyOptionName(option.name), selection: selection) {
-            ForEach(option.values, id: \.self) { Text(friendlyOptionValue($0, for: option.name)).tag($0) }
+        return AnyView(Picker(friendlyOptionName(option), selection: selection) {
+            ForEach(option.values, id: \.self) { Text(friendlyOptionValue($0, for: option)).tag($0) }
         }.help("Nome CUPS: \(option.name). Os valores são enviados ao driver sem alteração."))
+    }
+
+    private func friendlyOptionName(_ option: PrinterOption) -> String {
+        if let label = option.displayName, !label.isEmpty, label != option.name {
+            return translatedDriverLabel(label)
+        }
+        return friendlyOptionName(option.name)
     }
 
     private func friendlyOptionName(_ name: String) -> String {
@@ -1027,7 +1157,52 @@ struct MainView: View {
         return separated.prefix(1).uppercased() + separated.dropFirst()
     }
 
-    private func friendlyOptionValue(_ value: String, for name: String) -> String {
+    private func translatedDriverLabel(_ label: String) -> String {
+        let key = label.lowercased().filter { $0.isLetter || $0.isNumber }
+        let translations: [String: String] = [
+            "pagesetup": "Configuração da página", "papersize": "Tamanho do papel",
+            "mediatype": "Tipo de papel", "printquality": "Qualidade de impressão",
+            "quality": "Qualidade de impressão", "resolution": "Resolução",
+            "colorsettings": "Configurações de cor", "colormode": "Modo de cor",
+            "inputslot": "Origem do papel", "papersource": "Origem do papel",
+            "ink": "Tinta", "inktype": "Tipo de tinta", "duplex": "Impressão frente e verso",
+            "copies": "Cópias", "orientation": "Orientação"
+        ]
+        return translations[key] ?? label
+    }
+
+    private func paperFormatOptionTitle(_ value: String, in option: PrinterOption, at index: Int) -> String {
+        if let format = PaperMediaFormat.resolve(value) {
+            let base = "\(format.title) · \(Int(format.widthMM.rounded())) × \(Int(format.heightMM.rounded())) mm"
+            let previousEquivalent = option.values[..<index].contains { previous in
+                guard let prior = PaperMediaFormat.resolve(previous) else { return false }
+                return abs(prior.widthMM - format.widthMM) < 0.5 && abs(prior.heightMM - format.heightMM) < 0.5 && prior.title == format.title
+            }
+            let occurrence = option.values[..<index].filter { previous in
+                guard let prior = PaperMediaFormat.resolve(previous) else { return false }
+                return abs(prior.widthMM - format.widthMM) < 0.5 && abs(prior.heightMM - format.heightMM) < 0.5 && prior.title == format.title
+            }.count
+            return previousEquivalent ? "\(base) · alternativa \(occurrence + 1)" : base
+        }
+        let normalized = value.lowercased().filter { $0.isLetter || $0.isNumber }
+        if normalized == "customwidthxheight" { return "Tamanho personalizado (definido pelo perfil)" }
+        return friendlyOptionValue(value, for: option)
+    }
+
+    private func friendlyOptionValue(_ value: String, for option: PrinterOption) -> String {
+        let name = option.name
+        let normalizedName = "\(name) \(option.displayName ?? "")".lowercased().filter { $0.isLetter || $0.isNumber }
+        if normalizedName.contains("mediatype") {
+            let known: [String: String] = [
+                "stationery": "Papel comum",
+                "photographicglossy": "Papel fotográfico brilhante",
+                "stationeryinkjet": "Papel comum para jato de tinta",
+                "combrotherbp71": "Papel fotográfico Brother BP71",
+                "any": "Automático (qualquer tipo)"
+            ]
+            let normalizedValue = value.lowercased().filter { $0.isLetter || $0.isNumber }
+            if let label = known[normalizedValue] { return label }
+        }
         if name == "ColorModel", value.caseInsensitiveCompare("Gray") == .orderedSame { return "Tons de cinza" }
         if name == "Resolution", value.lowercased().hasSuffix("dpi") {
             return String(value.dropLast(3)) + " dpi"
@@ -1122,6 +1297,8 @@ struct MainView: View {
         pendingOverprintURL = nil
         textOverprintWarning = nil
         zplColumnsOnSheet = 1
+        pageSelectionMode = "all"
+        pageRangeInput = ""
         currentPage = 0
 
         let ext = url.pathExtension.lowercased()
@@ -1290,6 +1467,33 @@ struct MainView: View {
         }
     }
 
+    private func parsePageRange(_ input: String, pageCount: Int) -> [Int]? {
+        let parts = input.split(separator: ",", omittingEmptySubsequences: false)
+        guard !parts.isEmpty else { return nil }
+        var pages = Set<Int>()
+        for part in parts {
+            let token = String(part).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !token.isEmpty else { return nil }
+            let bounds = token.split(separator: "-", omittingEmptySubsequences: false)
+            let start: Int
+            let end: Int
+            if bounds.count == 1, let page = Int(String(bounds[0]).trimmingCharacters(in: .whitespacesAndNewlines)) {
+                start = page
+                end = page
+            } else if bounds.count == 2,
+                      let lower = Int(String(bounds[0]).trimmingCharacters(in: .whitespacesAndNewlines)),
+                      let upper = Int(String(bounds[1]).trimmingCharacters(in: .whitespacesAndNewlines)) {
+                start = lower
+                end = upper
+            } else {
+                return nil
+            }
+            guard start >= 1, end >= start, end <= pageCount else { return nil }
+            pages.formUnion(start...end)
+        }
+        return pages.isEmpty ? nil : pages.sorted().map { $0 - 1 }
+    }
+
     private func beginProfileRename(_ item: PrintProfile) {
         selectedProfileID = item.id
         editingProfileID = item.id
@@ -1329,6 +1533,10 @@ struct MainView: View {
         let sourcePath = originalDocumentPath ?? sourceURL.path
         let printedZPLTextStyle = zplSourceURL == nil ? nil : zplTextStyle.rawValue
         let selected = profile.wrappedValue, printerID = selectedPrinter, count = test ? 1 : copies
+        guard isPageSelectionValid, !selectedPageIndices.isEmpty else {
+            status = "Revise a seleção de páginas antes de imprimir."; statusIsError = true; return
+        }
+        let pagesForJob = test ? Array(selectedPageIndices.prefix(1)) : selectedPageIndices
         let service = cups
         let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent("dn-smart-print-\(UUID().uuidString).pdf")
         let sourceSnapshotURL = FileManager.default.temporaryDirectory.appendingPathComponent("dn-smart-print-source-\(UUID().uuidString).pdf")
@@ -1357,13 +1565,13 @@ struct MainView: View {
         values += selected.driverOptions
             .filter { availableOptionNames.contains($0.key) && $0.key != selectedMediaOptionName && $0.key != "media" }
             .map { ($0.key, $0.value) }
-        let pageCount = document.pageCount
+        let pageCount = pagesForJob.count
         status = "Preparando documento…"; statusIsError = false
         Task.detached(priority: .userInitiated) {
             do {
-                try PDFLayoutService().render(sourceURL: sourceSnapshotURL, outputURL: outputURL, paperWidthMM: paperWidth, paperHeightMM: paperHeight, scalePercent: selected.scale, rotation: selected.manualRotation, offsetXMM: selected.layoutOffsetXMM, offsetYMM: selected.layoutOffsetYMM, centered: selected.centerContent, layoutMode: selected.layoutMode ?? .fit, pageIndices: test ? [0] : nil)
+                try PDFLayoutService().render(sourceURL: sourceSnapshotURL, outputURL: outputURL, paperWidthMM: paperWidth, paperHeightMM: paperHeight, scalePercent: selected.scale, rotation: selected.manualRotation, offsetXMM: selected.layoutOffsetXMM, offsetYMM: selected.layoutOffsetYMM, centered: selected.centerContent, layoutMode: selected.layoutMode ?? .fit, pageIndices: pagesForJob)
                 let response = try service.printPDF(outputURL, printer: printerID, options: values, copies: count)
-                let job = PrintJob(documentName: displayName, printerID: printerID, profileName: selected.name, copies: count, pageCount: test ? min(1, pageCount) : pageCount, options: Dictionary(uniqueKeysWithValues: values), cupsResponse: response, sourcePath: sourcePath, paperWidthMM: paperWidth, paperHeightMM: paperHeight, scalePercent: selected.scale, rotation: selected.manualRotation, offsetXMM: selected.layoutOffsetXMM, offsetYMM: selected.layoutOffsetYMM, centered: selected.centerContent, layoutMode: selected.layoutMode ?? .fit, zplTextStyle: printedZPLTextStyle)
+                let job = PrintJob(documentName: displayName, printerID: printerID, profileName: selected.name, copies: count, pageCount: pageCount, options: Dictionary(uniqueKeysWithValues: values), cupsResponse: response, pageIndices: pagesForJob, sourcePath: sourcePath, paperWidthMM: paperWidth, paperHeightMM: paperHeight, scalePercent: selected.scale, rotation: selected.manualRotation, offsetXMM: selected.layoutOffsetXMM, offsetYMM: selected.layoutOffsetYMM, centered: selected.centerContent, layoutMode: selected.layoutMode ?? .fit, zplTextStyle: printedZPLTextStyle)
                 await MainActor.run {
                     history.insert(job, at: 0); try? PrintHistoryStore.standard.save(history)
                     status = test ? "Impressão de teste enviada · \(response)" : "Trabalho enviado · \(response)"; statusIsError = false
@@ -1401,9 +1609,9 @@ struct MainView: View {
                 } else {
                     layoutSourceURL = sourceURL
                 }
-                try PDFLayoutService().render(sourceURL: layoutSourceURL, outputURL: outputURL, paperWidthMM: layout.paperWidthMM, paperHeightMM: layout.paperHeightMM, scalePercent: layout.scalePercent, rotation: layout.rotation, offsetXMM: layout.offsetXMM, offsetYMM: layout.offsetYMM, centered: layout.centered, layoutMode: layout.layoutMode ?? .fit)
+                try PDFLayoutService().render(sourceURL: layoutSourceURL, outputURL: outputURL, paperWidthMM: layout.paperWidthMM, paperHeightMM: layout.paperHeightMM, scalePercent: layout.scalePercent, rotation: layout.rotation, offsetXMM: layout.offsetXMM, offsetYMM: layout.offsetYMM, centered: layout.centered, layoutMode: layout.layoutMode ?? .fit, pageIndices: layout.pageIndices)
                 let response = try service.printPDF(outputURL, printer: printerID, options: cupOptions, copies: copies)
-                let repeated = PrintJob(documentName: sourceURL.lastPathComponent, printerID: printerID, profileName: profileName, copies: copies, pageCount: layout.pageCount, options: options, cupsResponse: response, sourcePath: sourceURL.path, paperWidthMM: layout.paperWidthMM, paperHeightMM: layout.paperHeightMM, scalePercent: layout.scalePercent, rotation: layout.rotation, offsetXMM: layout.offsetXMM, offsetYMM: layout.offsetYMM, centered: layout.centered, layoutMode: layout.layoutMode ?? .fit, zplTextStyle: layout.zplTextStyle)
+                let repeated = PrintJob(documentName: sourceURL.lastPathComponent, printerID: printerID, profileName: profileName, copies: copies, pageCount: layout.pageCount, options: options, cupsResponse: response, pageIndices: layout.pageIndices, sourcePath: sourceURL.path, paperWidthMM: layout.paperWidthMM, paperHeightMM: layout.paperHeightMM, scalePercent: layout.scalePercent, rotation: layout.rotation, offsetXMM: layout.offsetXMM, offsetYMM: layout.offsetYMM, centered: layout.centered, layoutMode: layout.layoutMode ?? .fit, zplTextStyle: layout.zplTextStyle)
                 await MainActor.run { history.insert(repeated, at: 0); try? PrintHistoryStore.standard.save(history); status = "Reimpressão enviada · \(response)"; statusIsError = false }
                 try? FileManager.default.removeItem(at: outputURL)
                 if let convertedURL { try? FileManager.default.removeItem(at: convertedURL) }

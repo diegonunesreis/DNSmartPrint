@@ -76,14 +76,16 @@ public struct CUPSService: Sendable {
         text.components(separatedBy: .newlines).compactMap { line in
             guard let colon = line.firstIndex(of: ":") else { return nil }
             let header = String(line[..<colon])
-            let name = String(header.split(separator: "/", maxSplits: 1).first ?? "")
+            let headerParts = header.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+            let name = String(headerParts.first ?? "")
+            let displayName = headerParts.count > 1 ? String(headerParts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : nil
             let tokens = line[line.index(after: colon)...].split(whereSeparator: \.isWhitespace).map(String.init)
             var defaultValue: String?
             let values = tokens.map { token -> String in
                 guard token.hasPrefix("*") else { return token }
                 let value = String(token.dropFirst()); defaultValue = value; return value
             }
-            return name.isEmpty ? nil : PrinterOption(name: name, defaultValue: defaultValue, values: values)
+            return name.isEmpty ? nil : PrinterOption(name: name, displayName: displayName?.isEmpty == false ? displayName : nil, defaultValue: defaultValue, values: values)
         }
     }
 }
