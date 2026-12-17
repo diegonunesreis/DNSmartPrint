@@ -6,6 +6,18 @@ public struct PDFLayoutService: Sendable {
     public init() {}
     enum LayoutError: Error { case unreadablePDF, cannotCreateOutput }
 
+    public static func pageSizeMM(at sourceURL: URL, pageIndex: Int = 0) -> CGSize? {
+        guard let document = PDFDocument(url: sourceURL),
+              let page = document.page(at: pageIndex) else { return nil }
+        let bounds = page.bounds(for: .mediaBox)
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let width = bounds.width * 25.4 / 72
+        let height = bounds.height * 25.4 / 72
+        return page.rotation % 180 == 0
+            ? CGSize(width: width, height: height)
+            : CGSize(width: height, height: width)
+    }
+
     public func render(sourceURL: URL, outputURL: URL, paperWidthMM: Double, paperHeightMM: Double, scalePercent: Double, rotation: Int = 0, offsetXMM: Double = 0, offsetYMM: Double = 0, centered: Bool = true, layoutMode: PrintScaleMode = .fit, pageIndices: [Int]? = nil) throws {
         guard let document = PDFDocument(url: sourceURL), document.pageCount > 0 else { throw LayoutError.unreadablePDF }
         let pageRect = CGRect(x: 0, y: 0, width: paperWidthMM * 72 / 25.4, height: paperHeightMM * 72 / 25.4)

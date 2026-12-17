@@ -16,6 +16,8 @@ struct MainView: View {
     @State private var zplPaperHeightMM: Double?
     @State private var zplPaperSizeSource = ""
     @State private var zplSourceURL: URL?
+    @State private var pdfPageDimensionsMM: CGSize?
+    @State private var customSheetFormatForPDF = false
     @State private var zplTextStyle: ZPLRenderingService.TextStyle = .original
     @State private var zplColumnsOnSheet = 1
     @State private var zplOverprintChoice: Bool?
@@ -29,6 +31,7 @@ struct MainView: View {
     @State private var status = "Importe um PDF para começar"
     @State private var statusIsError = false
     @State private var options: [PrinterOption] = []
+    @State private var optionsForPrinterID: String?
     @State private var copies = 1
     @State private var currentPage = 0
     @State private var history = PrintHistoryStore.standard.load()
@@ -54,19 +57,60 @@ struct MainView: View {
     }
     private var hasUnsavedProfileChanges: Bool { profiles != savedProfiles }
     private var pdfDocument: PDFDocument? { (previewURL ?? pdfURL).flatMap(PDFDocument.init(url:)) }
+    private var originalPDFDocument: PDFDocument? { pdfURL.flatMap(PDFDocument.init(url:)) }
     private var filteredHistory: [PrintJob] { searchText.isEmpty ? history : history.filter { $0.documentName.localizedCaseInsensitiveContains(searchText) } }
-    private var effectivePaperWidthMM: Double { zplPaperWidthMM ?? profile.wrappedValue.paperWidthMM }
-    private var effectivePaperHeightMM: Double { zplPaperHeightMM ?? profile.wrappedValue.paperHeightMM }
+    private var isLabelPrinter: Bool {
+        guard optionsForPrinterID == selectedPrinter else { return true }
+        return options.contains { ["OP_PrintDensity", "OP_PrintSpeed", "OP_LabelGAP"].contains($0.name) }
+    }
+    private var sheetMediaOption: PrinterOption? {
+        options.first { ["PageSize", "media"].contains($0.name) }
+    }
+    private var selectedSheetMediaValue: String? {
+        guard let option = sheetMediaOption else {
+            let saved = profile.wrappedValue.driverOptions["media"]
+            return saved.flatMap { PaperMediaFormat.resolve($0) == nil ? nil : $0 } ?? PaperMediaFormat.standardSheetFormats[1].cupsValue
+        }
+        let saved = profile.wrappedValue.driverOptions[option.name]
+        if let saved, option.values.contains(saved) { return saved }
+        if let defaultValue = option.defaultValue, option.values.contains(defaultValue) { return defaultValue }
+        return option.values.first
+    }
+    private var selectedSheetFormat: PaperMediaFormat {
+        if !customSheetFormatForPDF,
+           let selectedSheetMediaValue,
+           let format = PaperMediaFormat.resolve(selectedSheetMediaValue) {
+            if let pdfPageDimensionsMM, pdfPageDimensionsMM.width > pdfPageDimensionsMM.height, format.widthMM < format.heightMM {
+                return PaperMediaFormat(title: format.title, widthMM: format.heightMM, heightMM: format.widthMM)
+            }
+            return format
+        }
+        if let pdfPageDimensionsMM {
+            let format = PaperMediaFormat.fromDimensions(widthMM: pdfPageDimensionsMM.width, heightMM: pdfPageDimensionsMM.height)
+            if pdfPageDimensionsMM.width > pdfPageDimensionsMM.height, format.widthMM < format.heightMM {
+                return PaperMediaFormat(title: format.title, widthMM: format.heightMM, heightMM: format.widthMM)
+            }
+            return format
+        }
+        return PaperMediaFormat.resolve("A4")!
+    }
+    private var effectivePaperWidthMM: Double { zplPaperWidthMM ?? (isLabelPrinter ? profile.wrappedValue.paperWidthMM : selectedSheetFormat.widthMM) }
+    private var effectivePaperHeightMM: Double { zplPaperHeightMM ?? (isLabelPrinter ? profile.wrappedValue.paperHeightMM : selectedSheetFormat.heightMM) }
     private var effectivePaperSizeSource: String {
         if zplPaperWidthMM != nil { return zplPaperSizeSource }
-        return "Tamanho do perfil selecionado"
+        return isLabelPrinter ? "Tamanho do perfil de etiquetas" : (sheetMediaOption == nil ? "Tamanho detectado no PDF" : "Formato selecionado no driver")
     }
     private var palette: PrintPalette { PrintPalette(isDark: theme != "light") }
     private var isDarkTheme: Bool { theme != "light" }
     private var selectedPrinterName: String { printers.first(where: { $0.id == selectedPrinter })?.displayName ?? selectedPrinter }
-    private var columnCount: Int { zplPaperWidthMM == nil ? max(1, profile.wrappedValue.columns) : max(1, zplColumnsOnSheet) }
+    private var columnCount: Int { isLabelPrinter ? (zplPaperWidthMM == nil ? max(1, profile.wrappedValue.columns) : max(1, zplColumnsOnSheet)) : 1 }
     private var documentPageCount: Int { max(1, pdfDocument?.pageCount ?? 1) }
     private var estimatedLabelCount: Int { copies * documentPageCount * columnCount }
+    private var printItemTitle: String {
+        let count = estimatedLabelCount
+        let unit = isLabelPrinter ? (count == 1 ? "etiqueta" : "etiquetas") : (count == 1 ? "folha" : "folhas")
+        return "\(count) \(unit)"
+    }
     private var zplLayoutSignature: String {
         let settings = profile.wrappedValue
         let resolution = settings.driverOptions["Resolution"] ?? ""
@@ -104,6 +148,10 @@ struct MainView: View {
         .task { selectedProfileID = selectedProfileID ?? profiles.first?.id; discoverPrinters() }
         .onChange(of: theme) { _ in updatePreview() }
         .onChange(of: profile.wrappedValue) { _ in updatePreview() }
+        .onChange(of: optionsForPrinterID) { _ in
+            selectSheetMediaForPDF()
+            updatePreview()
+        }
         .onChange(of: zplLayoutSignature) { _ in if let zplSourceURL { loadDocument(zplSourceURL, overprintChoice: zplOverprintChoice) } }
         .onChange(of: zplTextStyle) { _ in if let zplSourceURL { loadDocument(zplSourceURL, overprintChoice: zplOverprintChoice) } }
         .frame(minWidth: 1120, minHeight: 720)
@@ -420,10 +468,13 @@ struct MainView: View {
     }
 
     private var documentSizeDescription: String {
-        guard let page = pdfDocument?.page(at: currentPage) else {
+        guard let page = originalPDFDocument?.page(at: currentPage) else {
             return "\(Int(effectivePaperWidthMM)) × \(Int(effectivePaperHeightMM)) mm"
         }
         let bounds = page.bounds(for: .mediaBox)
+        if let pdfURL, let dimensions = PDFLayoutService.pageSizeMM(at: pdfURL, pageIndex: currentPage) {
+            return "\(Int(dimensions.width.rounded())) × \(Int(dimensions.height.rounded())) mm"
+        }
         return "\(Int((bounds.width * 25.4 / 72).rounded())) × \(Int((bounds.height * 25.4 / 72).rounded())) mm"
     }
 
@@ -448,7 +499,9 @@ struct MainView: View {
                             .background(Color.white)
                             .shadow(color: palette.shadow, radius: 8, x: 0, y: 4)
                             .overlay(Rectangle().stroke(Color.black.opacity(0.12), lineWidth: 0.6))
-                        Text("\(columnCount) \(columnCount == 1 ? "coluna" : "colunas") · \(Int(widthMM / Double(columnCount))) × \(Int(heightMM)) mm")
+                        Text(isLabelPrinter
+                             ? "\(columnCount) \(columnCount == 1 ? "coluna" : "colunas") · \(Int(widthMM / Double(columnCount))) × \(Int(heightMM)) mm"
+                             : "\(selectedSheetFormat.title) · \(Int(widthMM.rounded())) × \(Int(heightMM.rounded())) mm")
                             .font(.system(size: 11)).foregroundStyle(palette.muted).lineLimit(1)
                     }
                     .position(x: geometry.size.width / 2 + 9, y: geometry.size.height / 2 + 8)
@@ -594,22 +647,60 @@ struct MainView: View {
     private var paperSettings: some View {
         VStack(alignment: .leading, spacing: 9) {
             inspectorSectionTitle("Papel")
-            HStack(spacing: 8) {
-                dimensionField("Largura da etiqueta", value: profile.labelWidthMM)
-                dimensionField("Altura", value: profile.paperHeightMM)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Stepper(value: profile.columns, in: 1...4) {
-                    Text("Colunas: \(profile.wrappedValue.columns)").font(.system(size: 11)).foregroundStyle(palette.muted)
+            if isLabelPrinter {
+                HStack(spacing: 8) {
+                    dimensionField("Largura da etiqueta", value: profile.labelWidthMM)
+                    dimensionField("Altura", value: profile.paperHeightMM)
                 }
-                .controlSize(.small)
-                Stepper(value: profile.columnGapMM, in: 0...20, step: 0.5) {
-                    Text("Espaço: \(formatted(profile.wrappedValue.columnGapMM)) mm").font(.system(size: 11)).foregroundStyle(palette.muted)
+                VStack(alignment: .leading, spacing: 4) {
+                    Stepper(value: profile.columns, in: 1...4) {
+                        Text("Colunas: \(profile.wrappedValue.columns)").font(.system(size: 11)).foregroundStyle(palette.muted)
+                    }
+                    .controlSize(.small)
+                    Stepper(value: profile.columnGapMM, in: 0...20, step: 0.5) {
+                        Text("Espaço: \(formatted(profile.wrappedValue.columnGapMM)) mm").font(.system(size: 11)).foregroundStyle(palette.muted)
+                    }
+                    .controlSize(.small)
                 }
-                .controlSize(.small)
+                Text("Rolo: \(Int(profile.wrappedValue.paperWidthMM)) × \(Int(profile.wrappedValue.paperHeightMM)) mm · etiqueta: \(Int(profile.wrappedValue.labelWidthMM)) × \(Int(profile.wrappedValue.paperHeightMM)) mm")
+                    .font(.system(size: 11)).foregroundStyle(palette.muted).lineLimit(2)
+            } else {
+                if let mediaOption = sheetMediaOption, !mediaOption.values.isEmpty {
+                    Picker("Formato do papel", selection: sheetMediaBinding(for: mediaOption)) {
+                        ForEach(mediaOption.values, id: \.self) { value in
+                            let title = PaperMediaFormat.resolve(value).map { "\($0.title) · \(Int($0.widthMM.rounded())) × \(Int($0.heightMM.rounded())) mm" } ?? friendlyOptionValue(value, for: mediaOption.name)
+                            Text(title).tag(value)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .font(.system(size: 11))
+                    .help("Os formatos disponíveis vêm do driver da impressora.")
+                } else {
+                    Picker("Formato do papel", selection: commonSheetMediaBinding) {
+                        ForEach(PaperMediaFormat.standardSheetFormats, id: \.cupsValue) { format in
+                            Text("\(format.title) · \(Int(format.widthMM.rounded())) × \(Int(format.heightMM.rounded())) mm")
+                                .tag(format.cupsValue ?? "")
+                        }
+                        if customSheetFormatForPDF {
+                            Text("Tamanho original do PDF · Personalizado")
+                                .tag("__pdf_custom")
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .font(.system(size: 11))
+                    .help("Formatos padrão enviados ao CUPS. O driver pode limitar os tamanhos aceitos.")
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: "doc.text")
+                    Text("\(selectedSheetFormat.title) · \(Int(effectivePaperWidthMM.rounded())) × \(Int(effectivePaperHeightMM.rounded())) mm")
+                        .lineLimit(2)
+                }
+                .font(.system(size: 11)).foregroundStyle(palette.muted)
+                if sheetMediaOption == nil {
+                    Text("O driver não publicou os tamanhos aceitos. Os formatos padrão são enviados ao CUPS; um tamanho personalizado segue o tamanho do PDF.")
+                        .font(.system(size: 10)).foregroundStyle(palette.dim).fixedSize(horizontal: false, vertical: true)
+                }
             }
-            Text("Rolo: \(Int(profile.wrappedValue.paperWidthMM)) × \(Int(profile.wrappedValue.paperHeightMM)) mm · etiqueta: \(Int(profile.wrappedValue.labelWidthMM)) × \(Int(profile.wrappedValue.paperHeightMM)) mm")
-                .font(.system(size: 11)).foregroundStyle(palette.muted).lineLimit(2)
             if let zplPaperWidthMM, let zplPaperHeightMM {
                 Label("Documento: \(Int(zplPaperWidthMM)) × \(Int(zplPaperHeightMM)) mm", systemImage: "info.circle")
                     .font(.system(size: 10.5)).foregroundStyle(palette.muted).lineLimit(2)
@@ -643,6 +734,35 @@ struct MainView: View {
             .background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(palette.line, lineWidth: 1))
         }
+    }
+
+    private func sheetMediaBinding(for option: PrinterOption) -> Binding<String> {
+        Binding(
+            get: { selectedSheetMediaValue ?? "" },
+            set: { value in
+                var updated = profile.wrappedValue
+                updated.driverOptions[option.name] = value
+                profile.wrappedValue = updated
+                customSheetFormatForPDF = false
+            }
+        )
+    }
+
+    private var commonSheetMediaBinding: Binding<String> {
+        Binding(
+            get: { customSheetFormatForPDF ? "__pdf_custom" : (selectedSheetMediaValue ?? "iso_a4_210x297mm") },
+            set: { value in
+                var updated = profile.wrappedValue
+                if value == "__pdf_custom" {
+                    updated.driverOptions.removeValue(forKey: "media")
+                    customSheetFormatForPDF = true
+                } else {
+                    updated.driverOptions["media"] = value
+                    customSheetFormatForPDF = false
+                }
+                profile.wrappedValue = updated
+            }
+        )
     }
 
     private var layoutSettings: some View {
@@ -695,21 +815,22 @@ struct MainView: View {
     private var printerSettings: some View {
         VStack(alignment: .leading, spacing: 8) {
             inspectorSectionTitle("Impressora")
-            if let density = options.first(where: { $0.name == "OP_PrintDensity" }) {
-                optionSlider(density, value: profile.density, fallback: 1...15)
-            } else {
-                basicSliderControl("Densidade", value: Binding(get: { Double(profile.wrappedValue.density) }, set: { profile.density.wrappedValue = Int($0.rounded()) }), range: 1...15, unit: "/ 15")
+            if !isLabelPrinter {
+                Text("O driver não publicou controles de densidade ou velocidade.")
+                    .font(.system(size: 10)).foregroundStyle(palette.dim).fixedSize(horizontal: false, vertical: true)
             }
-            if let speed = options.first(where: { $0.name == "OP_PrintSpeed" }) {
-                optionSlider(speed, value: profile.speed, fallback: 1...12)
-            } else {
-                basicSliderControl("Velocidade", value: Binding(get: { Double(profile.wrappedValue.speed) }, set: { profile.speed.wrappedValue = Int($0.rounded()) }), range: 1...12, unit: "/ 12")
+            if isLabelPrinter {
+                if let density = options.first(where: { $0.name == "OP_PrintDensity" }) {
+                    optionSlider(density, value: profile.density, fallback: 1...15)
+                }
+                if let speed = options.first(where: { $0.name == "OP_PrintSpeed" }) {
+                    optionSlider(speed, value: profile.speed, fallback: 1...12)
+                }
             }
 
             DisclosureGroup("Opções avançadas do driver", isExpanded: $isShowingAdvancedDriver) {
                 VStack(spacing: 7) {
                     if let gap = options.first(where: { $0.name == "OP_LabelGAP" }) { optionPicker(gap, selected: profile.gap) }
-                    else { Stepper("Espaçamento: \(profile.wrappedValue.gap)", value: profile.gap, in: 0...50) }
                     ForEach(options.filter { !["OP_PrintDensity", "OP_PrintSpeed", "OP_LabelGAP", "PageSize"].contains($0.name) }) { option in
                         if !option.values.isEmpty { dynamicOptionPicker(option) }
                     }
@@ -782,7 +903,7 @@ struct MainView: View {
                 .accessibilityLabel("Número de cópias")
             }
             HStack(alignment: .firstTextBaseline) {
-                Text("\(estimatedLabelCount) \(estimatedLabelCount == 1 ? "etiqueta" : "etiquetas")")
+                Text(printItemTitle)
                     .font(.system(size: 19, weight: .bold)).tracking(-0.4).lineLimit(1).minimumScaleFactor(0.75)
                 Spacer(minLength: 4)
                 Text("\(copies * documentPageCount) \(copies * documentPageCount == 1 ? "página" : "páginas")")
@@ -794,7 +915,7 @@ struct MainView: View {
                 }
                 .disabled(pdfURL == nil || !printers.contains(where: { $0.id == selectedPrinter }))
                 surfaceButton(primary: true, fullWidth: true, action: { printDocument(test: false) }) {
-                    Label("Imprimir \(estimatedLabelCount) \(estimatedLabelCount == 1 ? "etiqueta" : "etiquetas")", systemImage: "printer")
+                    Label("Imprimir \(printItemTitle)", systemImage: "printer")
                 }
                 .disabled(pdfURL == nil || !printers.contains(where: { $0.id == selectedPrinter }))
             }
@@ -931,9 +1052,17 @@ struct MainView: View {
 
     private func refreshOptions() {
         let service = cups, printerID = selectedPrinter
+        options = []
+        optionsForPrinterID = nil
         Task.detached(priority: .userInitiated) { [service] in
             let result = try? service.options(for: printerID)
-            await MainActor.run { options = result ?? [] }
+            await MainActor.run {
+                guard selectedPrinter == printerID else { return }
+                options = result ?? []
+                optionsForPrinterID = printerID
+                selectSheetMediaForPDF()
+                updatePreview()
+            }
         }
     }
 
@@ -987,6 +1116,8 @@ struct MainView: View {
         zplPaperHeightMM = nil
         zplPaperSizeSource = ""
         zplSourceURL = nil
+        pdfPageDimensionsMM = nil
+        customSheetFormatForPDF = false
         zplOverprintChoice = overprintChoice
         pendingOverprintURL = nil
         textOverprintWarning = nil
@@ -1037,7 +1168,41 @@ struct MainView: View {
         guard PDFDocument(url: url) != nil else { status = "Não foi possível abrir este PDF"; statusIsError = true; return }
         guard documentLoadToken == loadToken else { return }
         pdfURL = url
+        pdfPageDimensionsMM = PDFLayoutService.pageSizeMM(at: url)
+        selectSheetMediaForPDF()
         currentPage = 0; status = "PDF carregado"; statusIsError = false; updatePreview()
+    }
+
+    private func selectSheetMediaForPDF() {
+        guard !isLabelPrinter, let pdfPageDimensionsMM else {
+            customSheetFormatForPDF = false
+            return
+        }
+        guard let option = sheetMediaOption else {
+            if let value = PaperMediaFormat.matchingStandardValue(widthMM: pdfPageDimensionsMM.width, heightMM: pdfPageDimensionsMM.height) {
+                customSheetFormatForPDF = false
+                if profile.wrappedValue.driverOptions["media"] != value {
+                    var updated = profile.wrappedValue
+                    updated.driverOptions["media"] = value
+                    profile.wrappedValue = updated
+                }
+            } else {
+                customSheetFormatForPDF = true
+                var updated = profile.wrappedValue
+                updated.driverOptions.removeValue(forKey: "media")
+                profile.wrappedValue = updated
+            }
+            return
+        }
+        guard let value = PaperMediaFormat.matchingValue(in: option, widthMM: pdfPageDimensionsMM.width, heightMM: pdfPageDimensionsMM.height) else {
+            customSheetFormatForPDF = false
+            return
+        }
+        customSheetFormatForPDF = false
+        guard profile.wrappedValue.driverOptions[option.name] != value else { return }
+        var updated = profile.wrappedValue
+        updated.driverOptions[option.name] = value
+        profile.wrappedValue = updated
     }
 
     private func resolveTextOverprint(remove: Bool) {
@@ -1104,8 +1269,8 @@ struct MainView: View {
     private func updatePreview() {
         guard let source = pdfURL else { previewURL = nil; return }
         let settings = profile.wrappedValue
-        let paperWidth = zplPaperWidthMM ?? settings.paperWidthMM
-        let paperHeight = zplPaperHeightMM ?? settings.paperHeightMM
+        let paperWidth = effectivePaperWidthMM
+        let paperHeight = effectivePaperHeightMM
         let token = UUID(); previewToken = token
         let output = FileManager.default.temporaryDirectory.appendingPathComponent("dn-smart-print-preview-\(token.uuidString).pdf")
         Task.detached(priority: .utility) {
@@ -1169,14 +1334,29 @@ struct MainView: View {
         let sourceSnapshotURL = FileManager.default.temporaryDirectory.appendingPathComponent("dn-smart-print-source-\(UUID().uuidString).pdf")
         do { try FileManager.default.copyItem(at: sourceURL, to: sourceSnapshotURL) }
         catch { status = "Não foi possível preparar uma cópia estável do documento: \(error.localizedDescription)"; statusIsError = true; return }
-        let paperWidth = zplPaperWidthMM ?? selected.paperWidthMM
-        let paperHeight = zplPaperHeightMM ?? selected.paperHeightMM
-        let values: [(String, String)] = [
-            ("media", "Custom.\(Int(paperWidth))x\(Int(paperHeight))mm"),
-            ("fit-to-page", ""), ("OP_PrintSpeed", "\(selected.speed)"),
-            ("OP_PrintDensity", "\(selected.density)"), ("OP_LabelGAP", "\(selected.gap)"),
-            ("OP_HorizontalOffset", "\(selected.horizontalOffset)"), ("OP_VerticalOffset", "\(selected.verticalOffset)")
-        ] + selected.driverOptions.map { ($0.key, $0.value) }
+        let paperWidth = effectivePaperWidthMM
+        let paperHeight = effectivePaperHeightMM
+        let availableOptionNames = Set(optionsForPrinterID == printerID ? options.map(\.name) : [])
+        var values: [(String, String)] = [("fit-to-page", "")]
+        if isLabelPrinter || customSheetFormatForPDF {
+            values.append(("media", "Custom.\(Int(paperWidth.rounded()))x\(Int(paperHeight.rounded()))mm"))
+        } else if let mediaOption = sheetMediaOption, let mediaValue = selectedSheetMediaValue {
+            values.append((mediaOption.name, mediaValue))
+        } else if let mediaValue = selectedSheetMediaValue {
+            values.append(("media", mediaValue))
+        }
+        let supportedProfileOptions: [(String, String)] = [
+            ("OP_PrintSpeed", "\(selected.speed)"),
+            ("OP_PrintDensity", "\(selected.density)"),
+            ("OP_LabelGAP", "\(selected.gap)"),
+            ("OP_HorizontalOffset", "\(selected.horizontalOffset)"),
+            ("OP_VerticalOffset", "\(selected.verticalOffset)")
+        ]
+        values += supportedProfileOptions.filter { availableOptionNames.contains($0.0) }
+        let selectedMediaOptionName = sheetMediaOption?.name
+        values += selected.driverOptions
+            .filter { availableOptionNames.contains($0.key) && $0.key != selectedMediaOptionName && $0.key != "media" }
+            .map { ($0.key, $0.value) }
         let pageCount = document.pageCount
         status = "Preparando documento…"; statusIsError = false
         Task.detached(priority: .userInitiated) {
