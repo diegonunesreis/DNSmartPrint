@@ -5,6 +5,7 @@ public struct CUPSService: Sendable {
     let lp = URL(fileURLWithPath: "/usr/bin/lp")
     let lpstat = URL(fileURLWithPath: "/usr/bin/lpstat")
     let lpoptions = URL(fileURLWithPath: "/usr/bin/lpoptions")
+    let open = URL(fileURLWithPath: "/usr/bin/open")
 
     public init(runner: ProcessRunning) { self.runner = runner }
 
@@ -34,6 +35,22 @@ public struct CUPSService: Sendable {
         let result = try runner.run(lpoptions, arguments: ["-p", printer, "-l"])
         guard result.status == 0 else { throw CUPSError.command(result.stderr) }
         return Self.parseOptions(result.stdout)
+    }
+
+    public func openPrintQueue(for printer: String) throws -> PrintQueueOpenResult {
+        let queueProxy = try? runner.run(open, arguments: ["-a", "PrinterProxy", "--args", "-P", printer])
+        if queueProxy?.status == 0 { return .nativeQueue }
+
+        // PrinterProxy is not installed on many current macOS setups. Fall back
+        // to the supported Printers & Scanners pane rather than surfacing a
+        // generic launch error.
+        let settingsURL = "x-apple.systempreferences:com.apple.Print-Scan-Settings.extension"
+        let settings = try runner.run(open, arguments: [settingsURL])
+        guard settings.status == 0 else {
+            let details = settings.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw CUPSError.command(details.isEmpty ? "Não foi possível abrir as configurações de impressoras do macOS." : details)
+        }
+        return .printerSettings
     }
 
     public func printPDF(_ url: URL, printer: String, options: [(String, String)], copies: Int = 1) throws -> String {
@@ -90,4 +107,19 @@ public struct CUPSService: Sendable {
     }
 }
 
-public enum CUPSError: Error, Sendable { case command(String) }
+public enum PrintQueueOpenResult: Sendable {
+    case nativeQueue
+    case printerSettings
+}
+
+public enum CUPSError: Error, Sendable, LocalizedError {
+    case command(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .command(let message):
+            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "O comando de impressão falhou sem informar detalhes." : trimmed
+        }
+    }
+}

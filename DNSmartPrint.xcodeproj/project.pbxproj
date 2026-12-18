@@ -21,6 +21,14 @@
 		A0000000000000000000000E /* libzpl.dylib in Resources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000010 /* libzpl.dylib */; };
 		A0000000000000000000000B /* CUPSTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000B /* CUPSTests.swift */; };
 		A0000000000000000000000C /* PDFLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000000C /* PDFLayoutTests.swift */; };
+		A00000000000000000000011 /* MainView+Sidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000011 /* MainView+Sidebar.swift */; };
+		A00000000000000000000012 /* MainView+Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000012 /* MainView+Workspace.swift */; };
+		A00000000000000000000013 /* MainView+Inspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000013 /* MainView+Inspector.swift */; };
+		A00000000000000000000014 /* MainView+Profiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000014 /* MainView+Profiles.swift */; };
+		A00000000000000000000015 /* MainView+Documents.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000015 /* MainView+Documents.swift */; };
+		A00000000000000000000016 /* MainView+Printing.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000016 /* MainView+Printing.swift */; };
+		A00000000000000000000017 /* PDFKitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000017 /* PDFKitView.swift */; };
+		A00000000000000000000018 /* PrintPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000018 /* PrintPalette.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -44,6 +52,14 @@
 		B00000000000000000000010 /* libzpl.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; path = DNSmartPrint/Resources/libzpl.dylib; sourceTree = "<group>"; };
 		B0000000000000000000000D /* DNSmartPrint.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DNSmartPrint.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B0000000000000000000000E /* DNSmartPrintTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DNSmartPrintTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B00000000000000000000011 /* MainView+Sidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainView+Sidebar.swift"; sourceTree = "<group>"; };
+		B00000000000000000000012 /* MainView+Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainView+Workspace.swift"; sourceTree = "<group>"; };
+		B00000000000000000000013 /* MainView+Inspector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainView+Inspector.swift"; sourceTree = "<group>"; };
+		B00000000000000000000014 /* MainView+Profiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainView+Profiles.swift"; sourceTree = "<group>"; };
+		B00000000000000000000015 /* MainView+Documents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainView+Documents.swift"; sourceTree = "<group>"; };
+		B00000000000000000000016 /* MainView+Printing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainView+Printing.swift"; sourceTree = "<group>"; };
+		B00000000000000000000017 /* PDFKitView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFKitView.swift; sourceTree = "<group>"; };
+		B00000000000000000000018 /* PrintPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrintPalette.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -60,7 +76,7 @@
 		100000000000000000000010 /* App */ = {isa = PBXGroup; path = App; sourceTree = "<group>"; children = (B00000000000000000000001, ); };
 		100000000000000000000011 /* Models */ = {isa = PBXGroup; path = Models; sourceTree = "<group>"; children = (B00000000000000000000002, B00000000000000000000003, B00000000000000000000004, ); };
 		100000000000000000000012 /* Services */ = {isa = PBXGroup; path = Services; sourceTree = "<group>"; children = (B00000000000000000000005, B00000000000000000000006, B00000000000000000000007, B00000000000000000000008, B00000000000000000000009, B0000000000000000000000F, ); };
-		100000000000000000000013 /* Views */ = {isa = PBXGroup; path = Views; sourceTree = "<group>"; children = (B0000000000000000000000A, ); };
+		100000000000000000000013 /* Views */ = {isa = PBXGroup; path = Views; sourceTree = "<group>"; children = (B0000000000000000000000A, B00000000000000000000011, B00000000000000000000012, B00000000000000000000013, B00000000000000000000014, B00000000000000000000015, B00000000000000000000016, B00000000000000000000017, B00000000000000000000018, ); };
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -73,7 +89,7 @@
 /* End PBXProject section */
 
 /* Begin PBXSourcesBuildPhase section */
-		300000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000004, A00000000000000000000005, A00000000000000000000006, A00000000000000000000007, A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A, A0000000000000000000000D, ); runOnlyForDeploymentPostprocessing = 0; };
+		300000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000004, A00000000000000000000005, A00000000000000000000006, A00000000000000000000007, A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A, A00000000000000000000011, A00000000000000000000012, A00000000000000000000013, A00000000000000000000014, A00000000000000000000015, A00000000000000000000016, A00000000000000000000017, A00000000000000000000018, A0000000000000000000000D, ); runOnlyForDeploymentPostprocessing = 0; };
 		300000000000000000000002 /* Test Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A0000000000000000000000B, A0000000000000000000000C, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 

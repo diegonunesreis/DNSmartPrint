@@ -1,10 +1,50 @@
 import Foundation
 import PDFKit
 import CoreGraphics
+import ImageIO
 
 public struct PDFLayoutService: Sendable {
     public init() {}
-    enum LayoutError: Error { case unreadablePDF, cannotCreateOutput }
+    enum LayoutError: Error { case unreadablePDF, unreadableImage, cannotCreateOutput }
+
+    public func renderImage(imageURL: URL, outputURL: URL) throws {
+        guard let imageSource = CGImageSourceCreateWithURL(imageURL as CFURL, nil) else { throw LayoutError.unreadableImage }
+        let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any]
+        guard let rawWidth = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              let rawHeight = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
+              rawWidth > 0, rawHeight > 0 else { throw LayoutError.unreadableImage }
+        let orientation = (properties?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        let swapsDimensions = (5...8).contains(orientation)
+        let sourceWidth = swapsDimensions ? rawHeight : rawWidth
+        let sourceHeight = swapsDimensions ? rawWidth : rawHeight
+        // Keep the image's aspect ratio in the source PDF. The layout renderer
+        // can then fit or fill it correctly for whichever paper is selected.
+        let maxPixelSize = max(1, min(12_000, Int(ceil(max(sourceWidth, sourceHeight)))))
+        let thumbnailOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, thumbnailOptions as CFDictionary) else {
+            throw LayoutError.unreadableImage
+        }
+
+        // Give the source a 300 dpi nominal size; the final physical size is
+        // determined by the selected fit/fill layout, just like an imported PDF.
+        let pageRect = CGRect(x: 0, y: 0, width: sourceWidth * 72 / 300, height: sourceHeight * 72 / 300)
+        guard let consumer = CGDataConsumer(url: outputURL as CFURL) else { throw LayoutError.cannotCreateOutput }
+        var mediaBox = pageRect
+        guard let context = withUnsafePointer(to: &mediaBox, { CGContext(consumer: consumer, mediaBox: $0, nil) }) else {
+            throw LayoutError.cannotCreateOutput
+        }
+        defer { context.closePDF() }
+
+        context.beginPDFPage(nil)
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(pageRect)
+        context.draw(image, in: pageRect)
+        context.endPDFPage()
+    }
 
     public static func pageSizeMM(at sourceURL: URL, pageIndex: Int = 0) -> CGSize? {
         guard let document = PDFDocument(url: sourceURL),

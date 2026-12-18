@@ -17,6 +17,7 @@ public enum PrintScaleMode: String, Codable, CaseIterable, Sendable {
 public struct PrintProfile: Codable, Identifiable, Equatable, Sendable {
     public var id: UUID = UUID()
     public var name: String
+    public var printerID: String?
     /// Width of one label. `paperWidthMM` remains the calculated width of the full media roll.
     public var labelWidthMM: Double = 40
     public var paperHeightMM: Double = 25
@@ -36,12 +37,12 @@ public struct PrintProfile: Codable, Identifiable, Equatable, Sendable {
     public var layoutMode: PrintScaleMode? = .fit
     public var paperWidthMM: Double { labelWidthMM * Double(max(1, columns)) + columnGapMM * Double(max(0, columns - 1)) }
 
-    public init(id: UUID = UUID(), name: String, labelWidthMM: Double = 40, paperHeightMM: Double = 25, columns: Int = 2, columnGapMM: Double = 0, density: Int = 6, speed: Int = 8, gap: Int = 2, scale: Double = 100, horizontalOffset: Int = 0, verticalOffset: Int = 0, manualRotation: Int = 0, centerContent: Bool = true, layoutOffsetXMM: Double = 0, layoutOffsetYMM: Double = 0, driverOptions: [String: String] = [:], layoutMode: PrintScaleMode? = .fit) {
-        self.id = id; self.name = name; self.labelWidthMM = labelWidthMM; self.paperHeightMM = paperHeightMM; self.columns = max(1, columns); self.columnGapMM = columnGapMM; self.density = density; self.speed = speed; self.gap = gap; self.scale = scale; self.horizontalOffset = horizontalOffset; self.verticalOffset = verticalOffset; self.manualRotation = manualRotation; self.centerContent = centerContent; self.layoutOffsetXMM = layoutOffsetXMM; self.layoutOffsetYMM = layoutOffsetYMM; self.driverOptions = driverOptions; self.layoutMode = layoutMode
+    public init(id: UUID = UUID(), name: String, printerID: String? = nil, labelWidthMM: Double = 40, paperHeightMM: Double = 25, columns: Int = 2, columnGapMM: Double = 0, density: Int = 6, speed: Int = 8, gap: Int = 2, scale: Double = 100, horizontalOffset: Int = 0, verticalOffset: Int = 0, manualRotation: Int = 0, centerContent: Bool = true, layoutOffsetXMM: Double = 0, layoutOffsetYMM: Double = 0, driverOptions: [String: String] = [:], layoutMode: PrintScaleMode? = .fit) {
+        self.id = id; self.name = name; self.printerID = printerID; self.labelWidthMM = labelWidthMM; self.paperHeightMM = paperHeightMM; self.columns = max(1, columns); self.columnGapMM = columnGapMM; self.density = density; self.speed = speed; self.gap = gap; self.scale = scale; self.horizontalOffset = horizontalOffset; self.verticalOffset = verticalOffset; self.manualRotation = manualRotation; self.centerContent = centerContent; self.layoutOffsetXMM = layoutOffsetXMM; self.layoutOffsetYMM = layoutOffsetYMM; self.driverOptions = driverOptions; self.layoutMode = layoutMode
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, labelWidthMM, paperWidthMM, paperHeightMM, columns, columnGapMM
+        case id, name, printerID, labelWidthMM, paperWidthMM, paperHeightMM, columns, columnGapMM
         case density, speed, gap, scale, horizontalOffset, verticalOffset, manualRotation
         case centerContent, layoutOffsetXMM, layoutOffsetYMM, driverOptions, layoutMode
     }
@@ -50,6 +51,7 @@ public struct PrintProfile: Codable, Identifiable, Equatable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         name = try values.decode(String.self, forKey: .name)
+        printerID = try values.decodeIfPresent(String.self, forKey: .printerID)
         paperHeightMM = try values.decodeIfPresent(Double.self, forKey: .paperHeightMM) ?? 25
         if let labelWidth = try values.decodeIfPresent(Double.self, forKey: .labelWidthMM) {
             labelWidthMM = labelWidth
@@ -78,7 +80,7 @@ public struct PrintProfile: Codable, Identifiable, Equatable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
-        try values.encode(id, forKey: .id); try values.encode(name, forKey: .name)
+        try values.encode(id, forKey: .id); try values.encode(name, forKey: .name); try values.encodeIfPresent(printerID, forKey: .printerID)
         try values.encode(labelWidthMM, forKey: .labelWidthMM); try values.encode(paperWidthMM, forKey: .paperWidthMM)
         try values.encode(paperHeightMM, forKey: .paperHeightMM); try values.encode(columns, forKey: .columns)
         try values.encode(columnGapMM, forKey: .columnGapMM); try values.encode(density, forKey: .density)
@@ -91,6 +93,6 @@ public struct PrintProfile: Codable, Identifiable, Equatable, Sendable {
 }
 
 struct ProfileDocument: Codable {
-    var schemaVersion = 1
+    var schemaVersion = 2
     var profiles: [PrintProfile]
 }
