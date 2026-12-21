@@ -4,18 +4,6 @@ import ImageIO
 import Darwin
 
 public struct ZPLRenderingService: Sendable {
-    public enum TextStyle: String, CaseIterable, Sendable {
-        case original
-        case lighter
-
-        public var title: String {
-            switch self {
-            case .original: return "Original do ZPL"
-            case .lighter: return "Mais leve"
-            }
-        }
-    }
-
     public struct RenderedLabel: Sendable {
         public let pdfData: Data
         public let paperWidthMM: Double
@@ -87,25 +75,6 @@ public struct ZPLRenderingService: Sendable {
     }
 
     public init() {}
-
-    /// Uses a regular sans-serif face for short, explicitly-fonted text fields.
-    /// Wrapped fields and barcodes retain their original rendering to avoid changing line breaks.
-    public static func applyingTextStyle(_ style: TextStyle, to data: Data) -> Data {
-        guard style == .lighter, let source = String(data: data, encoding: .utf8) else { return data }
-        let fontPattern = try? NSRegularExpression(pattern: #"(?i)\^A0(?=[NRIB],)"#)
-        let chunks = source.components(separatedBy: "^FS")
-        let transformed = chunks.map { chunk -> String in
-            let uppercased = chunk.uppercased()
-            guard uppercased.contains("^FD"), !uppercased.contains("^FB"),
-                  let fontPattern,
-                  let match = fontPattern.firstMatch(in: chunk, range: NSRange(chunk.startIndex..., in: chunk)),
-                  let range = Range(match.range, in: chunk) else { return chunk }
-            var result = chunk
-            result.replaceSubrange(range, with: "^AZ")
-            return result
-        }.joined(separator: "^FS")
-        return transformed.data(using: .utf8) ?? data
-    }
 
     public func render(sourceURL: URL, sourceData: Data? = nil, fallbackWidthMM: Double, fallbackHeightMM: Double, dpmm: Int, labelWidthMM: Double? = nil, columns: Int = 1, columnGapMM: Double = 0) async throws -> RenderedLabel {
         let zpl = try sourceData ?? Data(contentsOf: sourceURL)

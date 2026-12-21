@@ -125,18 +125,6 @@ extension MainView {
                 Label("Documento: \(Int(zplPaperWidthMM)) × \(Int(zplPaperHeightMM)) mm", systemImage: "info.circle")
                     .font(.system(size: 10.5)).foregroundStyle(palette.muted).lineLimit(2)
             }
-            if zplSourceURL != nil {
-                Picker("Fonte dos textos curtos", selection: $zplTextStyle) {
-                    ForEach(ZPLRenderingService.TextStyle.allCases, id: \.self) { style in
-                        Text(style.title).tag(style)
-                    }
-                }
-                .pickerStyle(.menu)
-                .font(.system(size: 11))
-                .help("A fonte mais leve afeta apenas textos curtos sem quebra automática. Códigos de barras e descrições longas permanecem iguais.")
-                Text("A prévia será atualizada com esta fonte.")
-                    .font(.system(size: 10)).foregroundStyle(palette.dim)
-            }
         }
         .padding(.bottom, 13)
     }

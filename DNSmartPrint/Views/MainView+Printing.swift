@@ -38,10 +38,43 @@ extension MainView {
     }
 
     func printDocument(test: Bool) {
-        guard let sourceURL = pdfURL, let document = PDFDocument(url: sourceURL) else { return }
+        guard let sourceURL = pdfURL, PDFDocument(url: sourceURL) != nil else { return }
+        let selected = profile.wrappedValue
+        guard isPageSelectionValid, !selectedPageIndices.isEmpty else {
+            status = "Revise a seleção de páginas antes de imprimir."; statusIsError = true; return
+        }
+        let pagesForJob = test ? Array(selectedPageIndices.prefix(1)) : selectedPageIndices
+        let imageURL = imageSourceURL
+        let reviewMedia: PaperMediaFormat? = {
+            guard zplSourceURL == nil, imageURL == nil, !customSheetFormatForPDF else { return nil }
+            if isLabelPrinter {
+                return PaperMediaFormat(title: "Etiqueta", widthMM: effectivePaperWidthMM, heightMM: effectivePaperHeightMM)
+            }
+            return selectedSheetFormat
+        }()
+        let warnings = PrePrintReviewService().review(
+            sourceURL: sourceURL,
+            imageURL: imageURL,
+            isZPL: zplSourceURL != nil,
+            selectedPages: pagesForJob,
+            paperWidthMM: effectivePaperWidthMM,
+            paperHeightMM: effectivePaperHeightMM,
+            profile: selected,
+            selectedMedia: reviewMedia
+        )
+        guard warnings.isEmpty else {
+            prePrintWarnings = warnings
+            pendingPrintIsTest = test
+            isShowingPrePrintReview = true
+            return
+        }
+        startPrintDocument(test: test)
+    }
+
+    func startPrintDocument(test: Bool) {
+        guard let sourceURL = pdfURL, PDFDocument(url: sourceURL) != nil else { return }
         let displayName = documentDisplayName.isEmpty ? sourceURL.lastPathComponent : documentDisplayName
         let sourcePath = originalDocumentPath ?? sourceURL.path
-        let printedZPLTextStyle = zplSourceURL == nil ? nil : zplTextStyle.rawValue
         let selected = profile.wrappedValue, printerID = selectedPrinter, count = test ? 1 : copies
         guard isPageSelectionValid, !selectedPageIndices.isEmpty else {
             status = "Revise a seleção de páginas antes de imprimir."; statusIsError = true; return
@@ -87,7 +120,7 @@ extension MainView {
                 }
                 try PDFLayoutService().render(sourceURL: sourceSnapshotURL, outputURL: outputURL, paperWidthMM: paperWidth, paperHeightMM: paperHeight, scalePercent: selected.scale, rotation: selected.manualRotation, offsetXMM: selected.layoutOffsetXMM, offsetYMM: selected.layoutOffsetYMM, centered: selected.centerContent, layoutMode: selected.layoutMode ?? .fit, pageIndices: pagesForJob)
                 let response = try service.printPDF(outputURL, printer: printerID, options: values, copies: count)
-                let job = PrintJob(documentName: displayName, printerID: printerID, profileName: selected.name, copies: count, pageCount: pageCount, options: Dictionary(uniqueKeysWithValues: values), cupsResponse: response, pageIndices: pagesForJob, sourcePath: sourcePath, paperWidthMM: paperWidth, paperHeightMM: paperHeight, scalePercent: selected.scale, rotation: selected.manualRotation, offsetXMM: selected.layoutOffsetXMM, offsetYMM: selected.layoutOffsetYMM, centered: selected.centerContent, layoutMode: selected.layoutMode ?? .fit, zplTextStyle: printedZPLTextStyle)
+                let job = PrintJob(documentName: displayName, printerID: printerID, profileName: selected.name, copies: count, pageCount: pageCount, options: Dictionary(uniqueKeysWithValues: values), cupsResponse: response, pageIndices: pagesForJob, sourcePath: sourcePath, paperWidthMM: paperWidth, paperHeightMM: paperHeight, scalePercent: selected.scale, rotation: selected.manualRotation, offsetXMM: selected.layoutOffsetXMM, offsetYMM: selected.layoutOffsetYMM, centered: selected.centerContent, layoutMode: selected.layoutMode ?? .fit)
                 await MainActor.run {
                     history.insert(job, at: 0); try? PrintHistoryStore.standard.save(history)
                     status = test ? "Impressão de teste enviada · \(response)" : "Trabalho enviado · \(response)"; statusIsError = false
@@ -116,9 +149,7 @@ extension MainView {
                 let layoutSourceURL: URL
                 if isZPL {
                     let sourceData = try Data(contentsOf: sourceURL)
-                    let textStyle = ZPLRenderingService.TextStyle(rawValue: layout.zplTextStyle ?? "") ?? .original
-                    let renderData = ZPLRenderingService.applyingTextStyle(textStyle, to: sourceData)
-                    let rendered = try await ZPLRenderingService().render(sourceURL: sourceURL, sourceData: renderData, fallbackWidthMM: layout.paperWidthMM, fallbackHeightMM: layout.paperHeightMM, dpmm: dpmm)
+                    let rendered = try await ZPLRenderingService().render(sourceURL: sourceURL, sourceData: sourceData, fallbackWidthMM: layout.paperWidthMM, fallbackHeightMM: layout.paperHeightMM, dpmm: dpmm)
                     let url = FileManager.default.temporaryDirectory.appendingPathComponent("dn-smart-print-reprint-zpl-\(UUID().uuidString).pdf")
                     try rendered.pdfData.write(to: url, options: .atomic)
                     convertedURL = url
@@ -133,7 +164,7 @@ extension MainView {
                 }
                 try PDFLayoutService().render(sourceURL: layoutSourceURL, outputURL: outputURL, paperWidthMM: layout.paperWidthMM, paperHeightMM: layout.paperHeightMM, scalePercent: layout.scalePercent, rotation: layout.rotation, offsetXMM: layout.offsetXMM, offsetYMM: layout.offsetYMM, centered: layout.centered, layoutMode: layout.layoutMode ?? .fit, pageIndices: layout.pageIndices)
                 let response = try service.printPDF(outputURL, printer: printerID, options: cupOptions, copies: copies)
-                let repeated = PrintJob(documentName: sourceURL.lastPathComponent, printerID: printerID, profileName: profileName, copies: copies, pageCount: layout.pageCount, options: options, cupsResponse: response, pageIndices: layout.pageIndices, sourcePath: sourceURL.path, paperWidthMM: layout.paperWidthMM, paperHeightMM: layout.paperHeightMM, scalePercent: layout.scalePercent, rotation: layout.rotation, offsetXMM: layout.offsetXMM, offsetYMM: layout.offsetYMM, centered: layout.centered, layoutMode: layout.layoutMode ?? .fit, zplTextStyle: layout.zplTextStyle)
+                let repeated = PrintJob(documentName: sourceURL.lastPathComponent, printerID: printerID, profileName: profileName, copies: copies, pageCount: layout.pageCount, options: options, cupsResponse: response, pageIndices: layout.pageIndices, sourcePath: sourceURL.path, paperWidthMM: layout.paperWidthMM, paperHeightMM: layout.paperHeightMM, scalePercent: layout.scalePercent, rotation: layout.rotation, offsetXMM: layout.offsetXMM, offsetYMM: layout.offsetYMM, centered: layout.centered, layoutMode: layout.layoutMode ?? .fit)
                 await MainActor.run { history.insert(repeated, at: 0); try? PrintHistoryStore.standard.save(history); status = "Reimpressão enviada · \(response)"; statusIsError = false }
                 try? FileManager.default.removeItem(at: outputURL)
                 if let convertedURL { try? FileManager.default.removeItem(at: convertedURL) }

@@ -19,11 +19,13 @@ struct MainView: View {
     @State var zplSourceURL: URL?
     @State var pdfPageDimensionsMM: CGSize?
     @State var customSheetFormatForPDF = false
-    @State var zplTextStyle: ZPLRenderingService.TextStyle = .original
     @State var zplColumnsOnSheet = 1
     @State var zplOverprintChoice: Bool?
     @State var pendingOverprintURL: URL?
     @State var textOverprintWarning: ZPLRenderingService.TextOverprintSummary?
+    @State var prePrintWarnings: [PrePrintWarning] = []
+    @State var isShowingPrePrintReview = false
+    @State var pendingPrintIsTest = false
     @State var documentLoadToken = UUID()
     @State var previewURL: URL?
     @State var previewToken = UUID()
@@ -188,7 +190,6 @@ struct MainView: View {
             updatePreview()
         }
         .onChange(of: zplLayoutSignature) { _ in if let zplSourceURL { loadDocument(zplSourceURL, overprintChoice: zplOverprintChoice) } }
-        .onChange(of: zplTextStyle) { _ in if let zplSourceURL { loadDocument(zplSourceURL, overprintChoice: zplOverprintChoice) } }
         .frame(minWidth: 1120, minHeight: 720)
         .confirmationDialog("Excluir perfil?", isPresented: Binding(get: { profilePendingDeletion != nil }, set: { if !$0 { profilePendingDeletion = nil } }), titleVisibility: .visible) {
             Button("Excluir \(profilePendingDeletion?.name ?? "perfil")", role: .destructive) { if let item = profilePendingDeletion { deleteProfile(item) }; profilePendingDeletion = nil }
@@ -207,6 +208,14 @@ struct MainView: View {
             Button("Remover sobreposições", action: { resolveTextOverprint(remove: true) })
             Button("Manter como está", role: .cancel, action: { resolveTextOverprint(remove: false) })
         } message: { Text(textOverprintAlertMessage) }
+        .confirmationDialog("Revisão antes da impressão", isPresented: $isShowingPrePrintReview, titleVisibility: .visible) {
+            Button("Imprimir mesmo assim") {
+                let isTest = pendingPrintIsTest
+                prePrintWarnings = []
+                startPrintDocument(test: isTest)
+            }
+            Button("Voltar para ajustar", role: .cancel) { prePrintWarnings = [] }
+        } message: { Text(prePrintWarnings.map { "\($0.title): \($0.message)" }.joined(separator: "\n\n")) }
         .sheet(isPresented: $isShowingPDFChooser) {
             NavigationStack {
                 List(candidatePDFs, id: \.self) { url in

@@ -163,7 +163,6 @@ extension MainView {
                 return
             }
             let withoutOverprints = overprintChoice == true ? ZPLRenderingService.removingTextOverprints(from: data) : data
-            let renderData = ZPLRenderingService.applyingTextStyle(zplTextStyle, to: withoutOverprints)
             let settings = profile.wrappedValue
             let density = zplDensity(for: settings)
             let dimensions = ZPLRenderingService.labelDimensions(in: data, fallbackWidthMM: settings.paperWidthMM, fallbackHeightMM: settings.paperHeightMM, dpmm: density)
@@ -182,7 +181,7 @@ extension MainView {
             } else {
                 zplPaperSizeSource = "Tamanho do perfil selecionado"
             }
-            convertZPL(url, sourceData: renderData, settings: settings, density: density, loadToken: loadToken)
+            convertZPL(url, sourceData: withoutOverprints, settings: settings, density: density, loadToken: loadToken)
             return
         }
         status = "Formato não suportado. Selecione um PDF, arquivo ZPL ou imagem PNG/JPEG."; statusIsError = true
