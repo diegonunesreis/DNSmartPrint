@@ -165,22 +165,14 @@ extension MainView {
             let withoutOverprints = overprintChoice == true ? ZPLRenderingService.removingTextOverprints(from: data) : data
             let settings = profile.wrappedValue
             let density = zplDensity(for: settings)
-            let dimensions = ZPLRenderingService.labelDimensions(in: data, fallbackWidthMM: settings.paperWidthMM, fallbackHeightMM: settings.paperHeightMM, dpmm: density)
-            let declared = ZPLRenderingService.declaredDimensions(in: data)
             let repeatsToColumns = ZPLRenderingService.shouldRepeatSingleLabel(in: data, labelWidthMM: settings.labelWidthMM, columns: settings.columns, columnGapMM: settings.columnGapMM, dpmm: density)
-            zplPaperWidthMM = repeatsToColumns ? settings.paperWidthMM : dimensions.width
-            zplPaperHeightMM = dimensions.height
+            zplPaperWidthMM = repeatsToColumns
+                ? settings.labelWidthMM * Double(max(1, settings.columns)) + settings.columnGapMM * Double(max(0, settings.columns - 1))
+                : settings.paperWidthMM
+            zplPaperHeightMM = settings.paperHeightMM
             zplColumnsOnSheet = ZPLRenderingService.columnsOnSheet(in: data, labelWidthMM: settings.labelWidthMM, columns: settings.columns, columnGapMM: settings.columnGapMM, dpmm: density)
             zplSourceURL = url
-            if declared.width && declared.height {
-                zplPaperSizeSource = "Dimensões declaradas no ZPL"
-            } else if declared.width || declared.height {
-                zplPaperSizeSource = "ZPL e perfil selecionado"
-            } else if abs(dimensions.width - settings.paperWidthMM) > 0.5 || abs(dimensions.height - settings.paperHeightMM) > 0.5 {
-                zplPaperSizeSource = "Estimativa pelo conteúdo do ZPL"
-            } else {
-                zplPaperSizeSource = "Tamanho do perfil selecionado"
-            }
+            zplPaperSizeSource = "Tamanho do perfil selecionado"
             convertZPL(url, sourceData: withoutOverprints, settings: settings, density: density, loadToken: loadToken)
             return
         }

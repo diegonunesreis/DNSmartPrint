@@ -86,8 +86,10 @@ public struct ZPLRenderingService: Sendable {
         let dimensions = Self.labelDimensions(in: zpl, fallbackWidthMM: fallbackWidthMM, fallbackHeightMM: fallbackHeightMM, dpmm: dpmm)
         let labelWidth = max(1, labelWidthMM ?? (fallbackWidthMM / Double(max(1, columns))))
         let repeatSingleLabel = Self.shouldRepeatSingleLabel(in: zpl, labelWidthMM: labelWidth, columns: columns, columnGapMM: columnGapMM, dpmm: dpmm)
-        let paperWidthMM = repeatSingleLabel ? labelWidth * Double(columns) + columnGapMM * Double(max(0, columns - 1)) : dimensions.width
-        let paperHeightMM = dimensions.height
+        // The selected profile defines the physical media. ZPL page declarations
+        // describe the source artwork, so they must not silently override it.
+        let paperWidthMM = repeatSingleLabel ? labelWidth * Double(columns) + columnGapMM * Double(max(0, columns - 1)) : fallbackWidthMM
+        let paperHeightMM = fallbackHeightMM
         guard paperWidthMM.isFinite, paperHeightMM.isFinite,
               (1...381).contains(paperWidthMM), (1...381).contains(paperHeightMM) else {
             throw RenderingError.invalidDimensions
@@ -97,9 +99,12 @@ public struct ZPLRenderingService: Sendable {
         }
 
         let declared = Self.declaredDimensions(in: zpl)
-        let renderWidthMM = repeatSingleLabel ? labelWidth : paperWidthMM
+        // Render at the ZPL's native canvas dimensions, then fit the resulting
+        // artwork into the profile-sized page below. This avoids clipping wide
+        // source labels while keeping their proportions intact.
+        let renderWidthMM = repeatSingleLabel ? labelWidth : dimensions.width
         let widthDots = declared.width ? 0 : Int32((renderWidthMM * dotsPerMM).rounded())
-        let heightDots = declared.height ? 0 : Int32((paperHeightMM * dotsPerMM).rounded())
+        let heightDots = declared.height ? 0 : Int32((dimensions.height * dotsPerMM).rounded())
         var pngsAddress: UnsafeMutableRawPointer?
         var count: Int32 = 0
         let result = zpl.withUnsafeBytes { rawBuffer -> Int32 in
@@ -132,10 +137,11 @@ public struct ZPLRenderingService: Sendable {
                 context.beginPDFPage(nil)
                 if repeatSingleLabel {
                     for column in 0..<max(1, columns) {
-                        context.draw(image, in: CGRect(x: Double(column) * columnStep, y: 0, width: labelRectWidth, height: pageRect.height))
+                        let target = CGRect(x: Double(column) * columnStep, y: 0, width: labelRectWidth, height: pageRect.height)
+                        context.draw(image, in: Self.aspectFitRect(for: image, in: target))
                     }
                 } else {
-                    context.draw(image, in: pageRect)
+                    context.draw(image, in: Self.aspectFitRect(for: image, in: pageRect))
                 }
                 context.endPDFPage()
             }
@@ -158,6 +164,13 @@ public struct ZPLRenderingService: Sendable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .uppercased()
         return normalized.hasPrefix("^XA") || normalized.hasPrefix("~XA")
+    }
+
+    private static func aspectFitRect(for image: CGImage, in target: CGRect) -> CGRect {
+        guard image.width > 0, image.height > 0, target.width > 0, target.height > 0 else { return target }
+        let scale = min(target.width / CGFloat(image.width), target.height / CGFloat(image.height))
+        let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
+        return CGRect(x: target.midX - size.width / 2, y: target.midY - size.height / 2, width: size.width, height: size.height)
     }
 
     /// Detects repeated text fields with identical font and payload placed within one printer dot.
