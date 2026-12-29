@@ -14,6 +14,19 @@ public enum PrintScaleMode: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// A box in millimeters, measured from the top left of the physical sheet.
+public struct ContentPlacement: Codable, Equatable, Sendable {
+    public var widthMM: Double
+    public var heightMM: Double
+    public var xMM: Double
+    public var yMM: Double
+
+    public init(widthMM: Double, heightMM: Double, xMM: Double = 0, yMM: Double = 0) {
+        self.widthMM = widthMM; self.heightMM = heightMM
+        self.xMM = xMM; self.yMM = yMM
+    }
+}
+
 public struct PrintProfile: Codable, Identifiable, Equatable, Sendable {
     public var id: UUID = UUID()
     public var name: String
@@ -35,6 +48,8 @@ public struct PrintProfile: Codable, Identifiable, Equatable, Sendable {
     public var layoutOffsetYMM: Double = 0
     public var driverOptions: [String: String] = [:]
     public var layoutMode: PrintScaleMode? = .fit
+    public var contentPlacement: ContentPlacement?
+    public var paperLandscape: Bool?
     public var paperWidthMM: Double { labelWidthMM * Double(max(1, columns)) + columnGapMM * Double(max(0, columns - 1)) }
 
     public init(id: UUID = UUID(), name: String, printerID: String? = nil, labelWidthMM: Double = 40, paperHeightMM: Double = 25, columns: Int = 2, columnGapMM: Double = 0, density: Int = 6, speed: Int = 8, gap: Int = 2, scale: Double = 100, horizontalOffset: Int = 0, verticalOffset: Int = 0, manualRotation: Int = 0, centerContent: Bool = true, layoutOffsetXMM: Double = 0, layoutOffsetYMM: Double = 0, driverOptions: [String: String] = [:], layoutMode: PrintScaleMode? = .fit) {
@@ -44,7 +59,7 @@ public struct PrintProfile: Codable, Identifiable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, name, printerID, labelWidthMM, paperWidthMM, paperHeightMM, columns, columnGapMM
         case density, speed, gap, scale, horizontalOffset, verticalOffset, manualRotation
-        case centerContent, layoutOffsetXMM, layoutOffsetYMM, driverOptions, layoutMode
+        case centerContent, layoutOffsetXMM, layoutOffsetYMM, driverOptions, layoutMode, contentPlacement, paperLandscape
     }
 
     public init(from decoder: Decoder) throws {
@@ -76,6 +91,8 @@ public struct PrintProfile: Codable, Identifiable, Equatable, Sendable {
         layoutOffsetYMM = try values.decodeIfPresent(Double.self, forKey: .layoutOffsetYMM) ?? 0
         driverOptions = try values.decodeIfPresent([String: String].self, forKey: .driverOptions) ?? [:]
         layoutMode = try values.decodeIfPresent(PrintScaleMode.self, forKey: .layoutMode) ?? .fit
+        contentPlacement = try values.decodeIfPresent(ContentPlacement.self, forKey: .contentPlacement)
+        paperLandscape = try values.decodeIfPresent(Bool.self, forKey: .paperLandscape)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -89,6 +106,8 @@ public struct PrintProfile: Codable, Identifiable, Equatable, Sendable {
         try values.encode(manualRotation, forKey: .manualRotation); try values.encode(centerContent, forKey: .centerContent)
         try values.encode(layoutOffsetXMM, forKey: .layoutOffsetXMM); try values.encode(layoutOffsetYMM, forKey: .layoutOffsetYMM)
         try values.encode(driverOptions, forKey: .driverOptions); try values.encodeIfPresent(layoutMode, forKey: .layoutMode)
+        try values.encodeIfPresent(contentPlacement, forKey: .contentPlacement)
+        try values.encodeIfPresent(paperLandscape, forKey: .paperLandscape)
     }
 }
 

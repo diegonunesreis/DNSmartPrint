@@ -102,10 +102,7 @@ extension MainView {
                 if let document = pdfDocument, document.pageCount > 0 {
                     VStack(spacing: 10) {
                         dimensionBracket(widthMM: widthMM, width: pageWidth)
-                        PDFKitView(document: document, pageIndex: min(currentPage, document.pageCount - 1))
-                            .id(isDarkTheme)
-                            .frame(width: pageWidth, height: pageHeight)
-                            .background(Color.white)
+                        canvasSheet(document: document, width: pageWidth, height: pageHeight, pointsPerMM: scale)
                             .shadow(color: palette.shadow, radius: 8, x: 0, y: 4)
                             .overlay(Rectangle().stroke(Color.black.opacity(0.12), lineWidth: 0.6))
                         Text(isLabelPrinter
@@ -165,6 +162,48 @@ extension MainView {
                 .padding(.top, 25).padding(.bottom, 11).padding(.horizontal, 10)
             }
         }
+    }
+
+    func canvasSheet(document: PDFDocument, width: CGFloat, height: CGFloat, pointsPerMM: CGFloat) -> some View {
+        let placement = profile.wrappedValue.contentPlacement
+        return ZStack {
+            Color.white
+            PDFKitView(document: document, pageIndex: min(currentPage, document.pageCount - 1))
+                .id(isDarkTheme)
+                .frame(width: width, height: height)
+                .offset(placement == nil ? .zero : placementDrag)
+            if let placement {
+                Rectangle()
+                    .strokeBorder(palette.blue.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    .frame(width: max(1, placement.widthMM * pointsPerMM), height: max(1, placement.heightMM * pointsPerMM))
+                    .position(x: (placement.xMM + placement.widthMM / 2) * pointsPerMM + placementDrag.width,
+                              y: (placement.yMM + placement.heightMM / 2) * pointsPerMM + placementDrag.height)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(width: width, height: height)
+        .clipped()
+        .overlay {
+            if placement != nil {
+                Color.clear.contentShape(Rectangle())
+                    .gesture(placementDragGesture(pointsPerMM: pointsPerMM))
+                    .help("Arraste para posicionar o conteúdo na folha")
+            }
+        }
+    }
+
+    func placementDragGesture(pointsPerMM: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 1)
+            .updating($placementDrag) { value, state, _ in state = value.translation }
+            .onEnded { value in
+                guard pointsPerMM > 0 else { return }
+                var updated = profile.wrappedValue
+                guard var placement = updated.contentPlacement else { return }
+                placement.xMM = min(max(0, effectivePaperWidthMM - placement.widthMM), max(0, placement.xMM + value.translation.width / pointsPerMM))
+                placement.yMM = min(max(0, effectivePaperHeightMM - placement.heightMM), max(0, placement.yMM + value.translation.height / pointsPerMM))
+                updated.contentPlacement = placement
+                profile.wrappedValue = updated
+            }
     }
 
     var canvasGrid: some View {

@@ -99,10 +99,12 @@ public struct ZPLRenderingService: Sendable {
         }
 
         let declared = Self.declaredDimensions(in: zpl)
-        // Render at the ZPL's native canvas dimensions, then fit the resulting
-        // artwork into the profile-sized page below. This avoids clipping wide
-        // source labels while keeping their proportions intact.
-        let renderWidthMM = repeatSingleLabel ? labelWidth : dimensions.width
+        // For ZPL without ^PW, use the profile's label width in both single-
+        // and multi-column modes. Otherwise inferred content extents can make
+        // a one-column label render smaller than the same label in two columns.
+        // Explicit ZPL dimensions remain the source artwork canvas and are fit
+        // proportionally into the profile-sized page below.
+        let renderWidthMM = labelWidth
         let widthDots = declared.width ? 0 : Int32((renderWidthMM * dotsPerMM).rounded())
         let heightDots = declared.height ? 0 : Int32((dimensions.height * dotsPerMM).rounded())
         var pngsAddress: UnsafeMutableRawPointer?

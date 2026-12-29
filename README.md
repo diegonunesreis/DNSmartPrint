@@ -47,8 +47,13 @@ Abra `DNSmartPrint.xcodeproj` no Xcode, selecione o scheme `DNSmartPrint` e exec
 
 O projeto também inclui `Package.swift` para desenvolvimento via SwiftPM. A consulta e o envio de trabalhos usam `/usr/bin/lpstat`, `/usr/bin/lpoptions` e `/usr/bin/lp`, invocados com argumentos separados por `Foundation.Process`. Opções globais do CUPS não são alteradas.
 
+## Distribuição
+
+O workflow de release gera builds arm64 gratuitos, sem assinatura nem notarização, e prepara um rascunho de GitHub Release com ZIP e SHA-256. Na primeira abertura, o macOS pode exigir autorização manual em **Ajustes do Sistema → Privacidade e Segurança**. O processo de build, instalação e atualização está em [Distribuição para macOS](docs/DISTRIBUTION.md). O projeto inclui a biblioteca ZPL para arm64; a versão distribuída atualmente requer Apple Silicon.
+
 ## Documentação adicional
 
 - [Impressão e parâmetros](docs/PRINTING.md)
 - [Arquitetura](docs/ARCHITECTURE.md)
+- [Distribuição para macOS](docs/DISTRIBUTION.md)
 - [Avisos e licenças de terceiros](THIRD_PARTY_NOTICES.md)

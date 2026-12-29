@@ -219,6 +219,9 @@ extension MainView {
     }
 
     func selectSheetMediaForPDF() {
+        // A manually positioned document uses the sheet chosen in the profile,
+        // even when the imported PDF has a different page size.
+        guard profile.wrappedValue.contentPlacement == nil else { return }
         guard imageSourceURL == nil, !isLabelPrinter, let pdfPageDimensionsMM else {
             customSheetFormatForPDF = false
             return
@@ -332,7 +335,7 @@ extension MainView {
                 } else {
                     layoutSource = source
                 }
-                try PDFLayoutService().render(sourceURL: layoutSource, outputURL: output, paperWidthMM: paperWidth, paperHeightMM: paperHeight, scalePercent: settings.scale, rotation: settings.manualRotation, offsetXMM: settings.layoutOffsetXMM, offsetYMM: settings.layoutOffsetYMM, centered: settings.centerContent, layoutMode: settings.layoutMode ?? .fit)
+                try PDFLayoutService().render(sourceURL: layoutSource, outputURL: output, paperWidthMM: paperWidth, paperHeightMM: paperHeight, scalePercent: settings.scale, rotation: settings.manualRotation, offsetXMM: settings.layoutOffsetXMM, offsetYMM: settings.layoutOffsetYMM, centered: settings.centerContent, layoutMode: settings.layoutMode ?? .fit, placement: settings.contentPlacement)
                 if let imagePDFURL { try? FileManager.default.removeItem(at: imagePDFURL) }
                 await MainActor.run {
                     guard previewToken == token else { try? FileManager.default.removeItem(at: output); return }

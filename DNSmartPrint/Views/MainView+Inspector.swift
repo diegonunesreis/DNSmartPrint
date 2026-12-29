@@ -129,7 +129,7 @@ extension MainView {
         .padding(.bottom, 13)
     }
 
-    func dimensionField(_ title: String, value: Binding<Double>) -> some View {
+    func dimensionField(_ title: String, value: Binding<Double>, stepperRange: ClosedRange<Double>? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.system(size: 11)).foregroundStyle(palette.muted)
             HStack(spacing: 3) {
@@ -137,6 +137,12 @@ extension MainView {
                     .textFieldStyle(.plain).font(.system(size: 13)).monospacedDigit()
                     .frame(minWidth: 32).accessibilityLabel(title)
                 Text("mm").font(.system(size: 11)).foregroundStyle(palette.dim)
+                if let stepperRange {
+                    Stepper(value: value, in: stepperRange, step: 0.5) { EmptyView() }
+                        .labelsHidden().controlSize(.small).fixedSize()
+                        .accessibilityLabel("Ajustar \(title)")
+                        .help("Aumentar ou diminuir 0,5 mm")
+                }
             }
             .padding(.horizontal, 8).padding(.vertical, 7)
             .background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
@@ -176,6 +182,52 @@ extension MainView {
     var layoutSettings: some View {
         VStack(alignment: .leading, spacing: 8) {
             inspectorSectionTitle("Layout")
+            Toggle("Posicionar livremente", isOn: Binding(get: { profile.wrappedValue.contentPlacement != nil }, set: { enabled in
+                var updated = profile.wrappedValue
+                updated.contentPlacement = enabled ? initialContentPlacement() : nil
+                profile.wrappedValue = updated
+            }))
+            .toggleStyle(.switch).controlSize(.small)
+
+            if profile.wrappedValue.contentPlacement != nil {
+                if !isLabelPrinter {
+                    Toggle("Papel na horizontal", isOn: Binding(get: { profile.wrappedValue.paperLandscape ?? false }, set: { value in
+                        var updated = profile.wrappedValue
+                        updated.paperLandscape = value
+                        profile.wrappedValue = updated
+                    }))
+                    .toggleStyle(.switch).controlSize(.small)
+                }
+                Text("Arraste na folha ou informe a posição a partir do canto superior esquerdo. Largura e altura são ajustadas juntas para manter a proporção do conteúdo.")
+                    .font(.system(size: 10)).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    dimensionField("Largura", value: placementDimensionBinding(width: true), stepperRange: 1...1000)
+                    dimensionField("Altura", value: placementDimensionBinding(width: false), stepperRange: 1...1000)
+                }
+                HStack(spacing: 8) {
+                    dimensionField("Da esquerda", value: placementBinding(\.xMM), stepperRange: -1000...1000)
+                    dimensionField("Do topo", value: placementBinding(\.yMM), stepperRange: -1000...1000)
+                }
+                Menu {
+                    Button("Canto superior esquerdo") { alignPlacement(right: false, bottom: false) }
+                    Button("Canto superior direito") { alignPlacement(right: true, bottom: false) }
+                    Button("Canto inferior esquerdo") { alignPlacement(right: false, bottom: true) }
+                    Button("Canto inferior direito") { alignPlacement(right: true, bottom: true) }
+                } label: {
+                    Label("Posição rápida", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                .font(.system(size: 11))
+                Button("Centralizar na folha") {
+                    var updated = profile.wrappedValue
+                    if var placement = updated.contentPlacement {
+                        placement.xMM = (effectivePaperWidthMM - placement.widthMM) / 2
+                        placement.yMM = (effectivePaperHeightMM - placement.heightMM) / 2
+                        updated.contentPlacement = placement
+                        profile.wrappedValue = updated
+                    }
+                }
+                .font(.system(size: 11))
+            } else {
             Picker("Dimensionamento", selection: Binding(get: { profile.wrappedValue.layoutMode ?? .fit }, set: { mode in
                 var updated = profile.wrappedValue
                 updated.layoutMode = mode
@@ -187,10 +239,13 @@ extension MainView {
             .padding(.horizontal, 8).padding(.vertical, 3)
             .background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(palette.line, lineWidth: 1))
+            }
 
             sliderControl("Escala", value: profile.scale, range: 50...150, step: 1, unit: "%", snapTo: 100, snapTolerance: 2.5, hapticInterval: 10)
+            if profile.wrappedValue.contentPlacement == nil {
             sliderControl("Deslocamento horizontal", value: profile.layoutOffsetXMM, range: -10...10, step: 0.5, unit: "mm", snapTo: 0, snapTolerance: 0.75, hapticInterval: 2)
             sliderControl("Deslocamento vertical", value: profile.layoutOffsetYMM, range: -10...10, step: 0.5, unit: "mm", snapTo: 0, snapTolerance: 0.75, hapticInterval: 2)
+            }
 
             HStack {
                 Text("Rotação").font(.system(size: 12)).foregroundStyle(palette.muted)
@@ -215,12 +270,72 @@ extension MainView {
             .padding(2).background(palette.surface, in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(palette.line, lineWidth: 1))
 
+            if profile.wrappedValue.contentPlacement == nil {
             Toggle(isOn: profile.centerContent) {
                 Text("Centralizar conteúdo").font(.system(size: 12)).foregroundStyle(palette.muted)
             }
             .toggleStyle(.switch).controlSize(.small)
+            }
         }
         .padding(.vertical, 13)
+    }
+
+    func initialContentPlacement() -> ContentPlacement {
+        let paperWidth = max(1, effectivePaperWidthMM)
+        let paperHeight = max(1, effectivePaperHeightMM)
+        let source = pdfURL.flatMap { PDFLayoutService.pageSizeMM(at: $0, pageIndex: currentPage) }
+        let ratio = source.map { $0.width / max(1, $0.height) } ?? (2.0 / 3.0)
+        let width = min(paperWidth, imageSourceURL == nil ? (source?.width ?? 100) : 100, paperHeight * ratio)
+        let height = width / max(0.01, ratio)
+        return ContentPlacement(widthMM: width, heightMM: height, xMM: (paperWidth - width) / 2, yMM: (paperHeight - height) / 2)
+    }
+
+    func alignPlacement(right: Bool, bottom: Bool) {
+        var updated = profile.wrappedValue
+        guard var placement = updated.contentPlacement else { return }
+        placement.xMM = right ? max(0, effectivePaperWidthMM - placement.widthMM) : 0
+        placement.yMM = bottom ? max(0, effectivePaperHeightMM - placement.heightMM) : 0
+        updated.contentPlacement = placement
+        profile.wrappedValue = updated
+    }
+
+    func placementDimensionBinding(width: Bool) -> Binding<Double> {
+        Binding(get: {
+            guard let placement = profile.wrappedValue.contentPlacement else { return 0 }
+            return width ? placement.widthMM : placement.heightMM
+        }, set: { value in
+            guard value.isFinite, (1...1000).contains(value) else { return }
+            var updated = profile.wrappedValue
+            guard var placement = updated.contentPlacement else { return }
+            let source = pdfURL.flatMap { PDFLayoutService.pageSizeMM(at: $0, pageIndex: currentPage) }
+            let quarterTurn = updated.manualRotation % 180 != 0
+            let sourceRatio = source.flatMap { size -> Double? in
+                guard size.width > 0, size.height > 0 else { return nil }
+                return quarterTurn ? size.height / size.width : size.width / size.height
+            }
+            let ratio = sourceRatio ?? (placement.widthMM / max(1, placement.heightMM))
+            guard ratio.isFinite, ratio > 0 else { return }
+            if width {
+                placement.widthMM = value
+                placement.heightMM = value / ratio
+            } else {
+                placement.heightMM = value
+                placement.widthMM = value * ratio
+            }
+            updated.contentPlacement = placement
+            profile.wrappedValue = updated
+        })
+    }
+
+    func placementBinding(_ keyPath: WritableKeyPath<ContentPlacement, Double>, dimension: Bool = false) -> Binding<Double> {
+        Binding(get: { profile.wrappedValue.contentPlacement?[keyPath: keyPath] ?? 0 }, set: { value in
+            guard value.isFinite, !dimension || value >= 1 else { return }
+            var updated = profile.wrappedValue
+            guard var placement = updated.contentPlacement else { return }
+            placement[keyPath: keyPath] = value
+            updated.contentPlacement = placement
+            profile.wrappedValue = updated
+        })
     }
 
     var printerSettings: some View {

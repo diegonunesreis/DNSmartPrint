@@ -90,14 +90,25 @@ extension MainView {
         }
         let paperWidth = effectivePaperWidthMM
         let paperHeight = effectivePaperHeightMM
+        let rotateForPrinter = !isLabelPrinter && paperWidth > paperHeight
         let availableOptionNames = Set(optionsForPrinterID == printerID ? options.map(\.name) : [])
-        var values: [(String, String)] = [("fit-to-page", "")]
+        // The PDF already has the selected sheet size and placement. Ask CUPS
+        // to preserve those physical coordinates for manually placed content.
+        var values: [(String, String)] = selected.contentPlacement == nil && !rotateForPrinter
+            ? [("fit-to-page", "")] : [("print-scaling", "none")]
         if isLabelPrinter || customSheetFormatForPDF {
-            values.append(("media", "Custom.\(Int(paperWidth.rounded()))x\(Int(paperHeight.rounded()))mm"))
+            let mediaWidth = rotateForPrinter ? paperHeight : paperWidth
+            let mediaHeight = rotateForPrinter ? paperWidth : paperHeight
+            values.append(("media", "Custom.\(Int(mediaWidth.rounded()))x\(Int(mediaHeight.rounded()))mm"))
         } else if let mediaOption = sheetMediaOption, let mediaValue = selectedSheetMediaValue {
             values.append((mediaOption.name, mediaValue))
         } else if let mediaValue = selectedSheetMediaValue {
             values.append(("media", mediaValue))
+        }
+        if !isLabelPrinter {
+            // Landscape layouts are rotated into a portrait media box before
+            // submission, matching the sheet as fed to the printer.
+            values.append(("orientation-requested", "3"))
         }
         let supportedProfileOptions: [(String, String)] = [
             ("OP_PrintSpeed", "\(selected.speed)"),
@@ -108,9 +119,24 @@ extension MainView {
         ]
         values += supportedProfileOptions.filter { availableOptionNames.contains($0.0) }
         let selectedMediaOptionName = sheetMediaOption?.name
+        let profileControlledOptionNames: Set<String> = ["OP_PrintSpeed", "OP_PrintDensity", "OP_LabelGAP"]
         values += selected.driverOptions
-            .filter { availableOptionNames.contains($0.key) && $0.key != selectedMediaOptionName && $0.key != "media" }
+            .filter {
+                availableOptionNames.contains($0.key)
+                    && $0.key != selectedMediaOptionName
+                    && $0.key != "media"
+                    && (isLabelPrinter || !["orientation-requested", "landscape"].contains($0.key.lowercased()))
+                    && ((selected.contentPlacement == nil && !rotateForPrinter) || ($0.key != "fit-to-page" && $0.key != "print-scaling"))
+                    && !profileControlledOptionNames.contains($0.key)
+            }
             .map { ($0.key, $0.value) }
+        // A driver option can be represented both by a dedicated profile field
+        // and by the raw advanced-options dictionary. Keep the last selected
+        // value and pass each CUPS key only once.
+        let optionValues = Dictionary(values, uniquingKeysWith: { _, latest in latest })
+        let printOptions = optionValues
+            .map { ($0.key, $0.value) }
+            .sorted { $0.0 < $1.0 }
         let pageCount = pagesForJob.count
         status = "Preparando documento…"; statusIsError = false
         Task.detached(priority: .userInitiated) {
@@ -118,11 +144,13 @@ extension MainView {
                 if let imageURL {
                     try PDFLayoutService().renderImage(imageURL: imageURL, outputURL: sourceSnapshotURL)
                 }
-                try PDFLayoutService().render(sourceURL: sourceSnapshotURL, outputURL: outputURL, paperWidthMM: paperWidth, paperHeightMM: paperHeight, scalePercent: selected.scale, rotation: selected.manualRotation, offsetXMM: selected.layoutOffsetXMM, offsetYMM: selected.layoutOffsetYMM, centered: selected.centerContent, layoutMode: selected.layoutMode ?? .fit, pageIndices: pagesForJob)
-                let response = try service.printPDF(outputURL, printer: printerID, options: values, copies: count)
-                let job = PrintJob(documentName: displayName, printerID: printerID, profileName: selected.name, copies: count, pageCount: pageCount, options: Dictionary(uniqueKeysWithValues: values), cupsResponse: response, pageIndices: pagesForJob, sourcePath: sourcePath, paperWidthMM: paperWidth, paperHeightMM: paperHeight, scalePercent: selected.scale, rotation: selected.manualRotation, offsetXMM: selected.layoutOffsetXMM, offsetYMM: selected.layoutOffsetYMM, centered: selected.centerContent, layoutMode: selected.layoutMode ?? .fit)
+                try PDFLayoutService().render(sourceURL: sourceSnapshotURL, outputURL: outputURL, paperWidthMM: paperWidth, paperHeightMM: paperHeight, scalePercent: selected.scale, rotation: selected.manualRotation, offsetXMM: selected.layoutOffsetXMM, offsetYMM: selected.layoutOffsetYMM, centered: selected.centerContent, layoutMode: selected.layoutMode ?? .fit, pageIndices: pagesForJob, placement: selected.contentPlacement, rotateLandscapeForPrinting: rotateForPrinter)
+                let response = try service.printPDF(outputURL, printer: printerID, options: printOptions, copies: count)
+                var job = PrintJob(documentName: displayName, printerID: printerID, profileName: selected.name, copies: count, pageCount: pageCount, options: optionValues, cupsResponse: response, pageIndices: pagesForJob, sourcePath: sourcePath, paperWidthMM: paperWidth, paperHeightMM: paperHeight, scalePercent: selected.scale, rotation: selected.manualRotation, offsetXMM: selected.layoutOffsetXMM, offsetYMM: selected.layoutOffsetYMM, centered: selected.centerContent, layoutMode: selected.layoutMode ?? .fit)
+                job.contentPlacement = selected.contentPlacement
+                let completedJob = job
                 await MainActor.run {
-                    history.insert(job, at: 0); try? PrintHistoryStore.standard.save(history)
+                    history.insert(completedJob, at: 0); try? PrintHistoryStore.standard.save(history)
                     status = test ? "Impressão de teste enviada · \(response)" : "Trabalho enviado · \(response)"; statusIsError = false
                 }
                 try? FileManager.default.removeItem(at: outputURL)
@@ -138,7 +166,19 @@ extension MainView {
     func submit(sourceURL: URL, printerID: String, copies: Int, profileName: String, options: [String: String], layout: PrintJob) {
         let service = cups
         let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent("dn-smart-print-reprint-\(UUID().uuidString).pdf")
-        let cupOptions = options.map { ($0.key, $0.value) }
+        let rotateForPrinter = layout.paperWidthMM > layout.paperHeightMM && options["orientation-requested"] != nil
+        var normalizedOptions = options
+        if rotateForPrinter {
+            normalizedOptions["orientation-requested"] = "3"
+            normalizedOptions.removeValue(forKey: "landscape")
+            normalizedOptions.removeValue(forKey: "fit-to-page")
+            normalizedOptions["print-scaling"] = "none"
+            if normalizedOptions["media"]?.hasPrefix("Custom.") == true {
+                normalizedOptions["media"] = "Custom.\(layout.paperHeightMM) x \(layout.paperWidthMM)mm".replacingOccurrences(of: " ", with: "")
+            }
+        }
+        let jobOptions = normalizedOptions
+        let cupOptions = jobOptions.map { ($0.key, $0.value) }
         let isZPL = ["zpl", "txt"].contains(sourceURL.pathExtension.lowercased())
         let isRasterImage = ["png", "jpg", "jpeg"].contains(sourceURL.pathExtension.lowercased())
         let dpmm = zplDensity(from: options["Resolution"] ?? "")
@@ -162,10 +202,12 @@ extension MainView {
                 } else {
                     layoutSourceURL = sourceURL
                 }
-                try PDFLayoutService().render(sourceURL: layoutSourceURL, outputURL: outputURL, paperWidthMM: layout.paperWidthMM, paperHeightMM: layout.paperHeightMM, scalePercent: layout.scalePercent, rotation: layout.rotation, offsetXMM: layout.offsetXMM, offsetYMM: layout.offsetYMM, centered: layout.centered, layoutMode: layout.layoutMode ?? .fit, pageIndices: layout.pageIndices)
+                try PDFLayoutService().render(sourceURL: layoutSourceURL, outputURL: outputURL, paperWidthMM: layout.paperWidthMM, paperHeightMM: layout.paperHeightMM, scalePercent: layout.scalePercent, rotation: layout.rotation, offsetXMM: layout.offsetXMM, offsetYMM: layout.offsetYMM, centered: layout.centered, layoutMode: layout.layoutMode ?? .fit, pageIndices: layout.pageIndices, placement: layout.contentPlacement, rotateLandscapeForPrinting: rotateForPrinter)
                 let response = try service.printPDF(outputURL, printer: printerID, options: cupOptions, copies: copies)
-                let repeated = PrintJob(documentName: sourceURL.lastPathComponent, printerID: printerID, profileName: profileName, copies: copies, pageCount: layout.pageCount, options: options, cupsResponse: response, pageIndices: layout.pageIndices, sourcePath: sourceURL.path, paperWidthMM: layout.paperWidthMM, paperHeightMM: layout.paperHeightMM, scalePercent: layout.scalePercent, rotation: layout.rotation, offsetXMM: layout.offsetXMM, offsetYMM: layout.offsetYMM, centered: layout.centered, layoutMode: layout.layoutMode ?? .fit)
-                await MainActor.run { history.insert(repeated, at: 0); try? PrintHistoryStore.standard.save(history); status = "Reimpressão enviada · \(response)"; statusIsError = false }
+                var repeated = PrintJob(documentName: sourceURL.lastPathComponent, printerID: printerID, profileName: profileName, copies: copies, pageCount: layout.pageCount, options: jobOptions, cupsResponse: response, pageIndices: layout.pageIndices, sourcePath: sourceURL.path, paperWidthMM: layout.paperWidthMM, paperHeightMM: layout.paperHeightMM, scalePercent: layout.scalePercent, rotation: layout.rotation, offsetXMM: layout.offsetXMM, offsetYMM: layout.offsetYMM, centered: layout.centered, layoutMode: layout.layoutMode ?? .fit)
+                repeated.contentPlacement = layout.contentPlacement
+                let completedJob = repeated
+                await MainActor.run { history.insert(completedJob, at: 0); try? PrintHistoryStore.standard.save(history); status = "Reimpressão enviada · \(response)"; statusIsError = false }
                 try? FileManager.default.removeItem(at: outputURL)
                 if let convertedURL { try? FileManager.default.removeItem(at: convertedURL) }
             } catch {

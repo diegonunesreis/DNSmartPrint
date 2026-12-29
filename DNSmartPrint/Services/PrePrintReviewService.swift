@@ -94,61 +94,31 @@ struct PrePrintReviewService {
         let pageWidth = paperWidthMM * 72 / 25.4
         let pageHeight = paperHeightMM * 72 / 25.4
         guard pageWidth > 0, pageHeight > 0 else { return false }
-        let manualRotation = ((profile.manualRotation % 360) + 360) % 360
-        let quarterTurn = manualRotation % 180 != 0
         let mode = profile.layoutMode ?? .fit
 
         return pageIndices.contains { index in
             guard let page = document.page(at: index) else { return false }
             let source = page.bounds(for: .cropBox)
             guard source.width > 0, source.height > 0 else { return false }
-            let rotatedWidth = quarterTurn ? source.height : source.width
-            let rotatedHeight = quarterTurn ? source.width : source.height
-            let baseScale: CGFloat
-            switch mode {
-            case .fill: baseScale = max(pageWidth / rotatedWidth, pageHeight / rotatedHeight)
-            case .fit: baseScale = min(pageWidth / rotatedWidth, pageHeight / rotatedHeight)
-            case .original: baseScale = 1
-            }
-            let scale = baseScale * max(0.01, profile.scale / 100)
-            let renderedWidth = rotatedWidth * scale
-            let renderedHeight = rotatedHeight * scale
-            let originX = profile.centerContent ? (pageWidth - renderedWidth) / 2 : 0
-            let originY = profile.centerContent ? (pageHeight - renderedHeight) / 2 : 0
-            let centerX = originX + profile.layoutOffsetXMM * 72 / 25.4 + renderedWidth / 2
-            let centerY = originY + profile.layoutOffsetYMM * 72 / 25.4 + renderedHeight / 2
-            // The renderer scales against the post-rotation dimensions and then
-            // rotates the page around that same center, so these are its final bounds.
-            let boundingWidth = renderedWidth
-            let boundingHeight = renderedHeight
-            let minX = centerX - boundingWidth / 2
-            let maxX = centerX + boundingWidth / 2
-            let minY = centerY - boundingHeight / 2
-            let maxY = centerY + boundingHeight / 2
+            let bounds = PDFPlacementGeometry.resolve(source: source, page: CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight),
+                scalePercent: profile.scale, rotation: profile.manualRotation, offsetXMM: profile.layoutOffsetXMM,
+                offsetYMM: profile.layoutOffsetYMM, centered: profile.centerContent, mode: mode,
+                placement: profile.contentPlacement).bounds
             let tolerance = 0.5 * 72 / 25.4
-            return minX < -tolerance || minY < -tolerance || maxX > pageWidth + tolerance || maxY > pageHeight + tolerance
+            return bounds.minX < -tolerance || bounds.minY < -tolerance || bounds.maxX > pageWidth + tolerance || bounds.maxY > pageHeight + tolerance
         }
     }
 
     private func effectiveDPI(pixelWidth: Double, pixelHeight: Double, sourcePage: PDFPage, paperWidthMM: Double, paperHeightMM: Double, profile: PrintProfile) -> Double {
         let source = sourcePage.bounds(for: .cropBox)
-        let nominalWidthMM = Double(source.width * 25.4 / 72)
-        let nominalHeightMM = Double(source.height * 25.4 / 72)
         let quarterTurn = ((profile.manualRotation % 360) + 360) % 180 != 0
-        let sourceWidthMM = quarterTurn ? nominalHeightMM : nominalWidthMM
-        let sourceHeightMM = quarterTurn ? nominalWidthMM : nominalHeightMM
-        let mode = profile.layoutMode ?? .fit
-        let widthRatio = paperWidthMM / sourceWidthMM
-        let heightRatio = paperHeightMM / sourceHeightMM
-        let baseScale: Double
-        switch mode {
-        case .fill: baseScale = max(widthRatio, heightRatio)
-        case .fit: baseScale = min(widthRatio, heightRatio)
-        case .original: baseScale = 1
-        }
-        let scale = baseScale * max(0.01, profile.scale / 100)
-        let outputWidthMM = sourceWidthMM * scale
-        let outputHeightMM = sourceHeightMM * scale
+        let geometry = PDFPlacementGeometry.resolve(source: source,
+            page: CGRect(x: 0, y: 0, width: paperWidthMM * 72 / 25.4, height: paperHeightMM * 72 / 25.4),
+            scalePercent: profile.scale, rotation: profile.manualRotation, offsetXMM: profile.layoutOffsetXMM,
+            offsetYMM: profile.layoutOffsetYMM, centered: profile.centerContent, mode: profile.layoutMode ?? .fit,
+            placement: profile.contentPlacement)
+        let outputWidthMM = Double(geometry.bounds.width * 25.4 / 72)
+        let outputHeightMM = Double(geometry.bounds.height * 25.4 / 72)
         let swappedPixels = quarterTurn
         let finalPixelWidth = swappedPixels ? pixelHeight : pixelWidth
         let finalPixelHeight = swappedPixels ? pixelWidth : pixelHeight

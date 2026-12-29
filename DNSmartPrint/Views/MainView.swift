@@ -51,6 +51,7 @@ struct MainView: View {
     @State var isShowingPreferences = false
     @State var isShowingGrid = true
     @State var zoom = 100.0
+    @GestureState var placementDrag = CGSize.zero
     @State var hoveredProfileID: UUID?
     @State var isShowingAdvancedDriver = false
     @State var sliderHapticMilestones: [String: Int] = [:]
@@ -107,6 +108,12 @@ struct MainView: View {
         if !customSheetFormatForPDF,
            let selectedSheetMediaValue,
            let format = PaperMediaFormat.resolve(selectedSheetMediaValue) {
+            if profile.wrappedValue.contentPlacement != nil {
+                let landscape = profile.wrappedValue.paperLandscape ?? false
+                let short = min(format.widthMM, format.heightMM)
+                let long = max(format.widthMM, format.heightMM)
+                return PaperMediaFormat(title: format.title, widthMM: landscape ? long : short, heightMM: landscape ? short : long)
+            }
             if let pdfPageDimensionsMM, pdfPageDimensionsMM.width > pdfPageDimensionsMM.height, format.widthMM < format.heightMM {
                 return PaperMediaFormat(title: format.title, widthMM: format.heightMM, heightMM: format.widthMM)
             }
