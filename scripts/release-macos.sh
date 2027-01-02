@@ -32,6 +32,8 @@ if [[ "$ACTUAL_XCODE_VERSION" != "26.6" ]]; then
     exit 69
 fi
 
+# Signing is mandatory for distributable updates. Never print the private key.
+UPDATE_PUBLIC_KEY="$(xcrun swift "$ROOT_DIR/scripts/update-signing.swift" --public-key)"
 mkdir -p "$OUTPUT_DIR"
 echo "==> Build macOS arm64 sem assinatura"
 xcodebuild \
@@ -55,9 +57,12 @@ fi
 lipo -verify_arch arm64 "$APP_PATH/Contents/MacOS/DNSmartPrint"
 lipo -verify_arch arm64 "$APP_PATH/Contents/Frameworks/libzpl.dylib"
 
+# Pin the verification key in the application before packaging.
+/usr/libexec/PlistBuddy -c "Add :UpdatePublicKey string $UPDATE_PUBLIC_KEY" "$APP_PATH/Contents/Info.plist"
 echo "==> Empacotar e gerar checksum"
 ditto -c -k --keepParent "$APP_PATH" "$OUTPUT_DIR/$ZIP_NAME"
 unzip -t "$OUTPUT_DIR/$ZIP_NAME"
+xcrun swift "$ROOT_DIR/scripts/update-signing.swift" --sign "$OUTPUT_DIR/$ZIP_NAME"
 shasum -a 256 "$OUTPUT_DIR/$ZIP_NAME" > "$OUTPUT_DIR/$ZIP_NAME.sha256"
 cp "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$OUTPUT_DIR/DNSmartPrint-${VERSION}-third-party-notices.md"
 {

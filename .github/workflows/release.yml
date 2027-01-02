@@ -19,6 +19,8 @@ jobs:
         run: sudo xcode-select --switch /Applications/Xcode_26.6.app/Contents/Developer
 
       - name: Build and package unsigned app
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: ./scripts/release-macos.sh "${GITHUB_REF_NAME#v}"
 
       - name: Create draft GitHub Release
@@ -28,6 +30,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             "dist/DNSmartPrint-${GITHUB_REF_NAME#v}-arm64.zip" \
             "dist/DNSmartPrint-${GITHUB_REF_NAME#v}-arm64.zip.sha256" \
+            "dist/DNSmartPrint-${GITHUB_REF_NAME#v}-arm64.zip.sig" \
             "dist/DNSmartPrint-${GITHUB_REF_NAME#v}-build-info.txt" \
             "dist/DNSmartPrint-${GITHUB_REF_NAME#v}-third-party-notices.md" \
             --draft --verify-tag --generate-notes

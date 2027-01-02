@@ -559,7 +559,11 @@ extension MainView {
             HStack { Text("Preferências").font(.system(size: 18, weight: .semibold)); Spacer(); iconButton("xmark", help: "Fechar") { isShowingPreferences = false } }
             Toggle("Exibir grade no canvas", isOn: $isShowingGrid).toggleStyle(.switch)
             Toggle("Modo escuro", isOn: Binding(get: { isDarkTheme }, set: { theme = $0 ? "dark" : "light" })).toggleStyle(.switch)
-            Text("A aparência e a grade são aplicadas imediatamente.").font(.system(size: 11)).foregroundStyle(palette.muted)
+            Toggle("Verificar atualizações automaticamente", isOn: Binding(
+                get: { UserDefaults.standard.bool(forKey: "automaticUpdateChecks") },
+                set: { UserDefaults.standard.set($0, forKey: "automaticUpdateChecks") }
+            )).toggleStyle(.switch)
+            Text("A verificação automática ocorre no máximo uma vez por dia.").font(.system(size: 11)).foregroundStyle(palette.muted)
             HStack { Spacer(); surfaceButton(action: { isShowingPreferences = false }) { Text("Concluir") } }
         }
         .padding(22).frame(width: 360)

@@ -49,3 +49,26 @@ final class PDFLayoutTests: XCTestCase {
         context.closePDF()
     }
 }
+
+final class UpdateVersionTests: XCTestCase {
+    func testVersionOrdering() throws {
+        let earlier = try XCTUnwrap(ReleaseVersion("v1.9.9"))
+        let later = try XCTUnwrap(ReleaseVersion("1.10.0"))
+        XCTAssertLessThan(earlier, later)
+        XCTAssertNil(ReleaseVersion("v1.2.3-beta"))
+        XCTAssertNil(ReleaseVersion("v1.2"))
+    }
+
+    func testReleaseRequiresMatchingAssets() throws {
+        let json = Data("""
+        {"tag_name":"v1.2.3","body":"Novidades","assets":[
+          {"name":"DNSmartPrint-1.2.3-arm64.zip","browser_download_url":"https://github.com/example/package"},
+          {"name":"DNSmartPrint-1.2.3-arm64.zip.sig","browser_download_url":"https://github.com/example/signature"}
+        ]}
+        """.utf8)
+        let release = try JSONDecoder().decode(UpdateRelease.self, from: json)
+        XCTAssertEqual(release.version, "1.2.3")
+        XCTAssertNotNil(release.package)
+        XCTAssertNotNil(release.signature)
+    }
+}
